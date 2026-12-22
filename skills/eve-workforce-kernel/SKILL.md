@@ -34,8 +34,8 @@ Read and write them with openbot.query_data and openbot.execute_data. Give every
 - Lean profiles: keep bot profiles under 150 words.
 
 # Bridge protocol
-- OpenBot to Grok Bot: POST https://api2.cursor.sh/automations/webhook/ede41082-2413-5df6-b522-db8032b49371 with header X-OpenBot-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<exact body>">. Send it with scripts/grok-webhook-send.ps1.
-- Grok Bot to OpenBot: POST https://signal.openbot.run/v1/webhooks/898526a8-6bca-4fce-9805-9687b0b2966e with x-openbot-timestamp, x-openbot-delivery-id and x-openbot-signature headers. The receiving routine is grok-bot-inbound.
+- OpenBot to Grok Bot: POST the bridge webhook URL (kept in private config, not in this pack) with header X-OpenBot-Signature: t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<exact body>">. Send it with scripts/grok-webhook-send.ps1.
+- Grok Bot to OpenBot: POST the inbound webhook URL (kept in private config) with x-openbot-timestamp, x-openbot-delivery-id and x-openbot-signature headers. The receiving routine is grok-bot-inbound.
 - Signing keys stay in each side's private credential store and are never put in a payload or a shared table.
 
 # Hard rules (both sides)
