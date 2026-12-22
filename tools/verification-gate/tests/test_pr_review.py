@@ -90,6 +90,25 @@ class PrReviewTests(unittest.TestCase):
         self.assertEqual(code, core.EXIT_NO_APPROVAL, reason)
         self.assertIn("self-approval refused", reason)
 
+    def test_a_bot_review_never_counts_as_the_human_approval(self) -> None:
+        bot = {"user": {"login": "some-other-agent[bot]", "type": "Bot"},
+               "state": "APPROVED", "commit_id": HEAD,
+               "submitted_at": "2026-01-01T00:00:00Z"}
+        code, reason = self.evaluate([bot], reviewer="some-other-agent[bot]")
+        self.assertEqual(code, core.EXIT_NO_APPROVAL, reason)
+        self.assertIn("no authenticated non-author approval", reason)
+
+    def test_an_unlinked_commit_author_is_refused(self) -> None:
+        unlinked = [{
+            "author": None, "committer": None,
+            "commit": {"author": {"name": "forge", "email": "forge@openbot.local"},
+                       "committer": {"name": "forge", "email": "forge@openbot.local"}},
+        }]
+        code, reason = self.evaluate([review("accomplice")], commits=unlinked,
+                                     reviewer="accomplice")
+        self.assertEqual(code, core.EXIT_NO_APPROVAL, reason)
+        self.assertIn("no linked GitHub account", reason)
+
     # -- the receipt's verifier must be the approver ----------------------
 
     def test_verifier_must_match_an_eligible_approver(self) -> None:
