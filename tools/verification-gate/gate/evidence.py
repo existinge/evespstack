@@ -47,6 +47,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import re
@@ -62,6 +63,7 @@ PREDICATE_TYPE = "https://openbot.dev/verification-evidence/v1"
 THEOREM = "Gate.reachable_safe"
 REQUIRED_ARTIFACTS = ("out-lean/report.md", "out-lean/facts.json", "out-honest/tlc.out")
 _BROKEN_TLC_OUT = "out-broken*/tlc.out"
+REQUIRED_ARTIFACT_GLOBS = (_BROKEN_TLC_OUT,)
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -86,8 +88,14 @@ def collect_artifacts(out_root: Path) -> dict:
         if not path.is_file():
             raise core.GateError(f"required artifact {rel} is missing from {out_root}")
         out[rel] = artifact_digest(path)
-    for path in sorted(out_root.glob(_BROKEN_TLC_OUT)):
-        out[path.relative_to(out_root).as_posix()] = artifact_digest(path)
+    for pattern in REQUIRED_ARTIFACT_GLOBS:
+        matched = sorted(out_root.glob(pattern))
+        if not matched:
+            raise core.GateError(
+                f"required artifact matching {pattern} is missing from {out_root}"
+            )
+        for path in matched:
+            out[path.relative_to(out_root).as_posix()] = artifact_digest(path)
     return out
 
 
@@ -174,6 +182,9 @@ def verify_statement(statement: object, repo: str | Path, head: str,
             return f"statement is missing a hashed {rel}"
         if not isinstance(entry.get("bytes"), int) or entry["bytes"] <= 0:
             return f"statement records {rel} as empty"
+    for pattern in REQUIRED_ARTIFACT_GLOBS:
+        if not any(fnmatch.fnmatch(name, pattern) for name in artifacts):
+            return f"statement is missing a caught-broken-model artifact ({pattern})"
     return None
 
 
@@ -225,7 +236,10 @@ def main(argv: list[str] | None = None) -> int:
     verify.add_argument("--repo", required=True)
     verify.add_argument("--head", required=True)
     verify.add_argument("--out-root", default=None)
-    verify.add_argument("--runner-sha", default=None, help="expected trusted runner SHA")
+    verify.add_argument(
+        "--runner-sha", "--expected-runner-sha", dest="runner_sha", default=None,
+        help="expected trusted runner SHA",
+    )
 
     args = parser.parse_args(argv)
     try:

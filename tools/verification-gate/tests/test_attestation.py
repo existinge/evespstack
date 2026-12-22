@@ -7,6 +7,7 @@ Run:
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import subprocess
 import sys
@@ -46,9 +47,11 @@ class EvidenceBindingTests(unittest.TestCase):
         self.out = root / "formal-out"
         (self.out / "out-lean").mkdir(parents=True)
         (self.out / "out-honest").mkdir()
+        (self.out / "out-broken").mkdir()
         (self.out / "out-lean" / "report.md").write_text("Clean. Closed proof resting on no axioms\n")
         (self.out / "out-lean" / "facts.json").write_text('{"theorem":"Gate.reachable_safe"}\n')
         (self.out / "out-honest" / "tlc.out").write_text("TLC honest model: 0 violations\n")
+        (self.out / "out-broken" / "tlc.out").write_text("broken model caught\n")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -73,13 +76,25 @@ class EvidenceBindingTests(unittest.TestCase):
         self.assertIsNone(evidence.verify_artifacts(st, self.out))
 
     def test_all_runner_artifacts_are_recorded(self) -> None:
-        (self.out / "out-broken").mkdir()
-        (self.out / "out-broken" / "tlc.out").write_text("broken model caught\n")
         st = self._statement()
         artifacts = st["predicate"]["artifacts"]
         for rel in evidence.REQUIRED_ARTIFACTS:
             self.assertIn(rel, artifacts)
         self.assertIn("out-broken/tlc.out", artifacts)
+
+    def test_omitting_the_caught_broken_model_is_refused(self) -> None:
+        (self.out / "out-broken" / "tlc.out").unlink()
+        (self.out / "out-broken").rmdir()
+        with self.assertRaises(core.GateError):
+            self._statement()
+
+    def test_a_statement_missing_the_broken_model_is_refused(self) -> None:
+        st = self._statement()
+        st["predicate"]["artifacts"] = {
+            name: entry for name, entry in st["predicate"]["artifacts"].items()
+            if not fnmatch.fnmatch(name, evidence._BROKEN_TLC_OUT)
+        }
+        self.assertIn("caught-broken-model", evidence.verify_statement(st, self.repo, self.head))
 
     def test_scanning_one_subdirectory_drops_an_artifact_and_is_refused(self) -> None:
         with self.assertRaises(core.GateError):
