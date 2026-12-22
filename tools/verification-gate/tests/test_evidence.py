@@ -138,20 +138,36 @@ class ConfigTests(unittest.TestCase):
     def test_the_cli_enforces_the_app_and_reviewer_cannot_skip_it(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
+            repo = d / "repo"
+            repo.mkdir()
+            git = ["git", "-C", str(repo)]
+            for args in (["init", "-q"], ["config", "user.email", "a@b.c"],
+                         ["config", "user.name", "t"]):
+                subprocess.run([*git, *args], check=True, capture_output=True)
+            (repo / "f.txt").write_text("x\n")
+            subprocess.run([*git, "add", "f.txt"], check=True, capture_output=True)
+            subprocess.run([*git, "commit", "-q", "-m", "one"], check=True, capture_output=True)
+            sha = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+            rec = receipt(commit=sha)
+            rec["artifacts_sha256"] = core.artifacts_sha256(repo, sha)
             (d / "store").mkdir()
-            (d / "store" / f"{HEAD}.json").write_text(json.dumps(receipt()), encoding="utf-8")
-            (d / "pr.json").write_text(json.dumps(PR), encoding="utf-8")
+            (d / "store" / f"{sha}.json").write_text(json.dumps(rec), encoding="utf-8")
+            (d / "pr.json").write_text(
+                json.dumps({"user": {"login": "builder[bot]"}, "head": {"sha": sha}}), encoding="utf-8")
 
             def cli(reviews: list[dict], *extra: str) -> subprocess.CompletedProcess[str]:
                 (d / "reviews.json").write_text(json.dumps([reviews]), encoding="utf-8")
                 return subprocess.run(
                     [sys.executable, str(GATE_DIR / "gate" / "pr_review.py"), "--pr", str(d / "pr.json"),
-                     "--reviews", str(d / "reviews.json"), *extra], capture_output=True, text=True)
+                     "--reviews", str(d / "reviews.json"), "--repo", str(repo), *extra],
+                    capture_output=True, text=True)
 
             store = ("--receipt-store", str(d / "store"))
-            self.assertEqual(cli([attest(), human()], *store).returncode, core.EXIT_OK)
-            self.assertEqual(cli([human()], *store, "--reviewer", "eve").returncode, core.EXIT_NO_APPROVAL)
-            self.assertEqual(cli([human()], "--reviewer", "eve").returncode, core.EXIT_ERROR)
+            self.assertEqual(
+                cli([attest(rec=rec, commit_id=sha), human(commit_id=sha)], *store).returncode, core.EXIT_OK)
+            self.assertEqual(
+                cli([human(commit_id=sha)], *store, "--reviewer", "eve").returncode, core.EXIT_NO_APPROVAL)
+            self.assertEqual(cli([human(commit_id=sha)], "--reviewer", "eve").returncode, core.EXIT_ERROR)
 
 
 if __name__ == "__main__":

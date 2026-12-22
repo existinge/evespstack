@@ -215,7 +215,7 @@ jobs:
 
       - name: Run the formal models from the TRUSTED base, over the PR head specs
         if: steps.formal_base.outputs.present == 'true'
-        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal -OutRoot "${{ runner.temp }}/formal-out"
+        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal -OutRoot "$RUNNER_TEMP/formal-out" -OutRoot "${{ runner.temp }}/formal-out"
 
       - name: Build the machine-verifiable evidence statement
         if: steps.evidence_base.outputs.present == 'true'

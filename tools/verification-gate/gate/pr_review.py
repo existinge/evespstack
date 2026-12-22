@@ -365,6 +365,10 @@ def main(argv: list[str] | None = None) -> int:
         if app is not None:
             if not args.receipt_store:
                 raise core.GateError("--receipt-store is required with an evidence App")
+            if not args.repo:
+                raise core.GateError(
+                    "--repo is required with an evidence App, so the receipt's tree is re-checked"
+                )
             receipt = latest_pass(args.receipt_store, head_sha(pr, args.head_sha), args.repo)
             reviewer = receipt["verifier"]
         elif reviewer is None:

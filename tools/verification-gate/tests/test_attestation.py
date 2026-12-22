@@ -43,16 +43,18 @@ class EvidenceBindingTests(unittest.TestCase):
         _git(self.repo, "add", "f.txt")
         _git(self.repo, "commit", "-q", "-m", "one")
         self.head = _head(self.repo)
-        self.art = root / "out-lean"
-        self.art.mkdir()
-        (self.art / "report.md").write_text("Clean. Closed proof\n")
-        (self.art / "facts.json").write_text('{"theorem":"Gate.reachable_safe"}\n')
+        self.out = root / "formal-out"
+        (self.out / "out-lean").mkdir(parents=True)
+        (self.out / "out-honest").mkdir()
+        (self.out / "out-lean" / "report.md").write_text("Clean. Closed proof resting on no axioms\n")
+        (self.out / "out-lean" / "facts.json").write_text('{"theorem":"Gate.reachable_safe"}\n')
+        (self.out / "out-honest" / "tlc.out").write_text("TLC honest model: 0 violations\n")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
     def _statement(self) -> dict:
-        return evidence.build_statement(self.repo, self.head, RUNNER, self.art)
+        return evidence.build_statement(self.repo, self.head, RUNNER, self.out)
 
     def _commit(self, text: str) -> str:
         (self.repo / "f.txt").write_text(text)
@@ -68,7 +70,20 @@ class EvidenceBindingTests(unittest.TestCase):
         self.assertEqual(st["predicate"]["theorem"], evidence.THEOREM)
         self.assertEqual(st["predicate"]["runner_sha"], RUNNER)
         self.assertIsNone(evidence.verify_statement(st, self.repo, self.head))
-        self.assertIsNone(evidence.verify_artifacts(st, self.art))
+        self.assertIsNone(evidence.verify_artifacts(st, self.out))
+
+    def test_all_runner_artifacts_are_recorded(self) -> None:
+        (self.out / "out-broken").mkdir()
+        (self.out / "out-broken" / "tlc.out").write_text("broken model caught\n")
+        st = self._statement()
+        artifacts = st["predicate"]["artifacts"]
+        for rel in evidence.REQUIRED_ARTIFACTS:
+            self.assertIn(rel, artifacts)
+        self.assertIn("out-broken/tlc.out", artifacts)
+
+    def test_scanning_one_subdirectory_drops_an_artifact_and_is_refused(self) -> None:
+        with self.assertRaises(core.GateError):
+            evidence.build_statement(self.repo, self.head, RUNNER, self.out / "out-lean")
 
     def test_a_statement_cannot_be_replayed_for_a_different_revision(self) -> None:
         st = self._statement()
@@ -96,24 +111,34 @@ class EvidenceBindingTests(unittest.TestCase):
         self.assertIn("predicateType", evidence.verify_statement(st, self.repo, self.head))
 
     def test_a_missing_required_artifact_is_refused(self) -> None:
-        (self.art / "facts.json").unlink()
+        (self.out / "out-lean" / "facts.json").unlink()
         with self.assertRaises(core.GateError):
             self._statement()
 
     def test_an_empty_artifact_is_refused(self) -> None:
-        (self.art / "facts.json").write_text("")
+        (self.out / "out-lean" / "facts.json").write_text("")
         with self.assertRaises(core.GateError):
             self._statement()
 
     def test_artifact_drift_after_signing_is_refused(self) -> None:
         st = self._statement()
-        (self.art / "report.md").write_text("tampered\n")
-        self.assertIn("does not match", evidence.verify_artifacts(st, self.art))
+        (self.out / "out-lean" / "report.md").write_text("tampered\n")
+        self.assertIn("does not match", evidence.verify_artifacts(st, self.out))
 
-    def test_out_artifacts_are_digested_too(self) -> None:
-        (self.art / "tlc.out").write_text("TLC done\n")
+    def test_a_traversal_artifact_name_is_refused(self) -> None:
         st = self._statement()
-        self.assertIn("tlc.out", st["predicate"]["artifacts"])
+        st["predicate"]["artifacts"]["../outside.txt"] = {"sha256": "0" * 64, "bytes": 1}
+        self.assertIn("clean relative path", evidence.verify_artifacts(st, self.out))
+
+    def test_a_non_dict_artifact_entry_is_refused_not_crashed(self) -> None:
+        st = self._statement()
+        st["predicate"]["artifacts"]["out-lean/extra"] = "not-a-dict"
+        self.assertIn("no digest entry", evidence.verify_artifacts(st, self.out))
+
+    def test_an_expected_runner_sha_must_match(self) -> None:
+        st = self._statement()
+        self.assertIn("runner SHA", evidence.verify_statement(st, self.repo, self.head, "0" * 40))
+        self.assertIsNone(evidence.verify_statement(st, self.repo, self.head, RUNNER))
 
 
 class LowFixTests(unittest.TestCase):

@@ -2,22 +2,34 @@
 """Machine-verifiable evidence bound to the exact commit.
 
 The trusted formal runner (formal/run_formal.ps1, run from the base revision)
-produces the artifacts that back a verdict: out-lean/report.md, out-lean/
-facts.json and out-honest/tlc.out. This module wraps those artifacts in one
-in-toto Statement whose subject digest is ``core.artifacts_sha256(head)``, so the
-statement is bound to the exact revision and cannot be replayed for a different
-tree. CI signs the statement with ``actions/attest`` (keyless Sigstore); this
-module builds the statement and verifies its BINDING only.
+produces its artifacts as sibling subdirectories under its OutRoot: the Lean
+proof at ``out-lean/report.md`` and ``out-lean/facts.json``, and the TLC run at
+``out-honest/tlc.out`` (plus ``out-broken*/tlc.out`` for the negative models).
+This module wraps those artifacts in one in-toto Statement whose subject digest
+is ``core.artifacts_sha256(head)``, so the statement is bound to the exact
+revision and cannot be replayed for a different tree. CI signs the statement with
+``actions/attest`` (keyless Sigstore); this module builds the statement and
+verifies its BINDING only.
 
-Two things this module deliberately does not do:
+Three things this module deliberately does not do, stated so a receipt never
+claims more than was checked:
 
   * it does not verify the signature. That is ``gh attestation verify`` against
     the GitHub attestations API, a trusted tool, so no signing scheme is built
     or trusted here;
-  * it does not re-prove the Lean theorem, nor parse the runner's private
-    facts.json schema. The runner already fails closed on exit code, a
-    "Clean. Closed proof" report and a non-empty facts.json; a bound statement
-    is evidence about that run, not a re-derivation of it.
+  * it does not re-prove the Lean theorem, and it checks the artifacts are
+    present and non-empty, NOT that report.md says "Clean. Closed proof". The
+    runner already gates on that text; the binding here is only trustworthy once
+    ``gh attestation verify`` confirms the trusted workflow identity produced it;
+  * it does not re-run the proof under a second, independent kernel. The runner
+    uses Lean's built-in kernel only; ``lake comparator --paranoid`` (con-leche,
+    con-ron, nanoda, lean4lean) is not run today, so an attacker who can fool the
+    built-in kernel is not caught here;
+  * it records the runner SHA, the toolchain and the subject name, but does not
+    verify them: they are self-declared metadata unless a caller passes the
+    expected runner SHA. The trusted identity is what ``gh attestation verify``
+    checks against the workflow's OIDC identity, so a bound statement alone is
+    not authenticated and must not stand in for a verified signature.
 
 Hard caveat (must not be overstated by a receipt): Gate.lean proves a rule about
 an abstract model, not that check.py implements it and not that a change is
@@ -27,9 +39,9 @@ change is correct.
 
 Usage:
   python evidence.py build --repo <path> --head <sha> --runner-sha <sha> \\
-      --artifact-dir <dir> [--toolchain ...] [--out <file>]
+      --out-root <dir> [--toolchain <file>] [--out <file>]
   python evidence.py verify --statement <file> --repo <path> --head <sha> \\
-      [--artifact-dir <dir>]
+      [--out-root <dir>]
 """
 
 from __future__ import annotations
@@ -48,7 +60,8 @@ from gate import core  # noqa: E402
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "https://openbot.dev/verification-evidence/v1"
 THEOREM = "Gate.reachable_safe"
-REQUIRED_ARTIFACTS = ("report.md", "facts.json")
+REQUIRED_ARTIFACTS = ("out-lean/report.md", "out-lean/facts.json", "out-honest/tlc.out")
+_BROKEN_TLC_OUT = "out-broken*/tlc.out"
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -60,16 +73,21 @@ def artifact_digest(path: Path) -> dict:
     return {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
 
 
-def collect_artifacts(artifact_dir: Path) -> dict:
-    """Digest every required artifact from *artifact_dir*; refuse a missing one."""
+def collect_artifacts(out_root: Path) -> dict:
+    """Digest the runner's artifacts under *out_root*; refuse a missing one.
+
+    The runner writes sibling subdirectories under OutRoot, so a caller must pass
+    the OutRoot, not one subdirectory: scanning ``out-lean`` alone would silently
+    drop ``out-honest/tlc.out``.
+    """
     out: dict[str, dict] = {}
-    for name in REQUIRED_ARTIFACTS:
-        path = artifact_dir / name
+    for rel in REQUIRED_ARTIFACTS:
+        path = out_root / rel
         if not path.is_file():
-            raise core.GateError(f"required artifact {name} is missing from {artifact_dir}")
-        out[name] = artifact_digest(path)
-    for path in sorted(artifact_dir.glob("*.out")):
-        out[path.name] = artifact_digest(path)
+            raise core.GateError(f"required artifact {rel} is missing from {out_root}")
+        out[rel] = artifact_digest(path)
+    for path in sorted(out_root.glob(_BROKEN_TLC_OUT)):
+        out[path.relative_to(out_root).as_posix()] = artifact_digest(path)
     return out
 
 
@@ -77,7 +95,7 @@ def build_statement(
     repo: str | Path,
     head: str,
     runner_sha: str,
-    artifact_dir: str | Path,
+    out_root: str | Path,
     toolchain: dict | None = None,
 ) -> dict:
     """One in-toto Statement binding the runner's artifacts to the exact head.
@@ -87,7 +105,7 @@ def build_statement(
     """
     sha = core.resolve_commit(repo, head)
     tree = core.artifacts_sha256(repo, sha)
-    artifacts = collect_artifacts(Path(artifact_dir))
+    artifacts = collect_artifacts(Path(out_root))
     return {
         "_type": STATEMENT_TYPE,
         "subject": [
@@ -105,8 +123,13 @@ def build_statement(
     }
 
 
-def verify_statement(statement: object, repo: str | Path, head: str) -> str | None:
-    """None when *statement* is bound to *head*'s tree, else a reason."""
+def verify_statement(statement: object, repo: str | Path, head: str,
+                     expected_runner_sha: str | None = None) -> str | None:
+    """None when *statement* is bound to *head*'s tree, else a reason.
+
+    With *expected_runner_sha*, the predicate's self-declared runner_sha must
+    match it, so an expected trusted runner identity can be enforced here too.
+    """
     if not isinstance(statement, dict):
         return "statement is not a JSON object"
     if statement.get("_type") != STATEMENT_TYPE:
@@ -139,28 +162,39 @@ def verify_statement(statement: object, repo: str | Path, head: str) -> str | No
         return "statement predicate names a different tree hash"
     if predicate.get("theorem") != THEOREM:
         return f"statement predicate must name the theorem {THEOREM!r}"
+    if expected_runner_sha is not None and predicate.get("runner_sha") != expected_runner_sha:
+        return "statement predicate names a different runner SHA"
 
     artifacts = predicate.get("artifacts")
     if not isinstance(artifacts, dict):
         return "statement predicate has no artifacts map"
-    for name in REQUIRED_ARTIFACTS:
-        entry = artifacts.get(name)
+    for rel in REQUIRED_ARTIFACTS:
+        entry = artifacts.get(rel)
         if not isinstance(entry, dict) or not _HEX64.match(str(entry.get("sha256", ""))):
-            return f"statement is missing a hashed {name}"
+            return f"statement is missing a hashed {rel}"
         if not isinstance(entry.get("bytes"), int) or entry["bytes"] <= 0:
-            return f"statement records {name} as empty"
+            return f"statement records {rel} as empty"
     return None
 
 
-def verify_artifacts(statement: dict, artifact_dir: str | Path) -> str | None:
+def verify_artifacts(statement: dict, out_root: str | Path) -> str | None:
     """None when the files on disk match the statement's digests, else a reason."""
     artifacts = (statement.get("predicate") or {}).get("artifacts") or {}
-    for name, entry in artifacts.items():
-        path = Path(artifact_dir) / name
+    if not isinstance(artifacts, dict):
+        return "statement predicate has no artifacts map"
+    for rel, entry in artifacts.items():
+        if not isinstance(entry, dict):
+            return f"artifact {rel} has no digest entry"
+        clean = rel.replace("\\", "/")
+        if clean.startswith("/") or re.match(r"^[A-Za-z]:", clean) or any(
+            seg in ("", ".", "..") for seg in clean.split("/")
+        ):
+            return f"artifact {rel} is not a clean relative path"
+        path = Path(out_root) / rel
         if not path.is_file():
-            return f"artifact {name} is missing from {artifact_dir}"
+            return f"artifact {rel} is missing from {out_root}"
         if artifact_digest(path)["sha256"] != entry.get("sha256"):
-            return f"artifact {name} does not match the statement digest"
+            return f"artifact {rel} does not match the statement digest"
     return None
 
 
@@ -182,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--repo", required=True)
     build.add_argument("--head", required=True)
     build.add_argument("--runner-sha", required=True)
-    build.add_argument("--artifact-dir", required=True)
+    build.add_argument("--out-root", required=True, help="the runner's OutRoot, holding out-lean/, out-honest/")
     build.add_argument("--toolchain", default=None, help="JSON object of tool versions")
     build.add_argument("--out", default="-", help="output path, or - for stdout")
 
@@ -190,7 +224,8 @@ def main(argv: list[str] | None = None) -> int:
     verify.add_argument("--statement", required=True)
     verify.add_argument("--repo", required=True)
     verify.add_argument("--head", required=True)
-    verify.add_argument("--artifact-dir", default=None)
+    verify.add_argument("--out-root", default=None)
+    verify.add_argument("--runner-sha", default=None, help="expected trusted runner SHA")
 
     args = parser.parse_args(argv)
     try:
@@ -199,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
             if not isinstance(toolchain, dict):
                 raise core.GateError("--toolchain must be a JSON object")
             statement = build_statement(
-                args.repo, args.head, args.runner_sha, args.artifact_dir, toolchain
+                args.repo, args.head, args.runner_sha, args.out_root, toolchain
             )
             text = json.dumps(statement, indent=2) + "\n"
             if args.out == "-":
@@ -209,9 +244,9 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"evidence: wrote {args.out}")
             return core.EXIT_OK
         statement = _load_json(args.statement)
-        reason = verify_statement(statement, args.repo, args.head)
-        if reason is None and args.artifact_dir:
-            reason = verify_artifacts(statement, args.artifact_dir)
+        reason = verify_statement(statement, args.repo, args.head, args.runner_sha)
+        if reason is None and args.out_root:
+            reason = verify_artifacts(statement, args.out_root)
     except core.GateError as exc:
         print(f"evidence: ERROR: {exc}", file=sys.stderr)
         return core.EXIT_ERROR
