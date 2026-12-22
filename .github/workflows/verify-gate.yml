@@ -117,7 +117,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           gh attestation verify evidence/evidence.json --repo "${{ github.repository }}" \
-            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml
+            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml \
+            --predicate-type https://openbot.dev/verification-evidence/v1
           python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/evidence.py" verify \
             --statement evidence/evidence.json \
             --repo "$GITHUB_WORKSPACE/head" \
@@ -288,4 +289,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh attestation verify evidence/evidence.json --repo "${{ github.repository }}" \
-            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml
+            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml \
+            --predicate-type https://openbot.dev/verification-evidence/v1
