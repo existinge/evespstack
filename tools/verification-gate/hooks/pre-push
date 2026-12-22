@@ -1,0 +1,57 @@
+#!/bin/sh
+# Verification-gate pre-push hook.
+#
+# Refuses to push any head commit that does not have a matching PASS receipt
+# for that exact SHA. check.py also refuses a PASS receipt that carries no
+# cited proof, or a citation that does not match the revision (exit 5), so
+# cited proof is enforced here as well as in CI.
+#
+# Install:
+#   cp hooks/pre-push <repo>/.git/hooks/pre-push
+#   chmod +x <repo>/.git/hooks/pre-push
+#
+# Configuration (environment variables):
+#   VERIFICATION_GATE_DIR  folder holding gate/check.py (default: <repo>/tools/verification-gate)
+#   VERIFICATION_RECEIPTS  receipt store (default: <git-dir>/verification-receipts,
+#                          resolved by check.py; works in linked worktrees)
+#   PYTHON                 python interpreter (default: python3)
+#
+# Bypass (do not use unless you mean it): git push --no-verify
+
+set -u
+
+repo="$(git rev-parse --show-toplevel)"
+gate_dir="${VERIFICATION_GATE_DIR:-$repo/tools/verification-gate}"
+python="${PYTHON:-python3}"
+
+status=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+    # Deleting a branch sends the null SHA; nothing to verify.
+    if [ "$local_sha" = "0000000000000000000000000000000000000000" ]; then
+        continue
+    fi
+    if [ -n "${VERIFICATION_RECEIPTS:-}" ]; then
+        "$python" "$gate_dir/gate/check.py" --repo "$repo" --commit "$local_sha" --store "$VERIFICATION_RECEIPTS"
+    else
+        # No explicit store: let check.py resolve it from the git dir (worktree-safe).
+        "$python" "$gate_dir/gate/check.py" --repo "$repo" --commit "$local_sha"
+    fi || status=1
+done
+
+# Re-check the formal models (TLA+ and Lean 4) when this repo carries them.
+# Fail closed: if the runner exists but cannot run, the push is blocked unless
+# VERIFICATION_SKIP_FORMAL=1 is set deliberately.
+if [ -f "$repo/formal/run_formal.ps1" ] && [ "${VERIFICATION_SKIP_FORMAL:-0}" != "1" ]; then
+    pwsh_bin="$(command -v pwsh 2>/dev/null || command -v powershell 2>/dev/null || true)"
+    if [ -z "$pwsh_bin" ]; then
+        echo "pre-push: cannot run the formal models (no pwsh or powershell). Set VERIFICATION_SKIP_FORMAL=1 to skip." >&2
+        status=1
+    else
+        "$pwsh_bin" -NoProfile -ExecutionPolicy Bypass -File "$repo/formal/run_formal.ps1" || status=1
+    fi
+fi
+
+if [ "$status" -ne 0 ]; then
+    echo "pre-push: blocked by the verification gate (see reasons above)." >&2
+fi
+exit "$status"

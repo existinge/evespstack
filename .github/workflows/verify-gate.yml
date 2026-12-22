@@ -1,0 +1,154 @@
+# verification-gate: a change must carry a PASS receipt, with cited proof, for
+# its exact head SHA before it lands.
+#
+# Trust boundaries:
+#  * every action is pinned by commit SHA (no moving tags);
+#  * the gate tool and the formal checker are checked out from the TRUSTED base
+#    revision and run from there, so a PR cannot edit the checker to make itself
+#    pass and cannot execute its own tooling; the PR head is data only;
+#  * receipts live outside the audited tree, fetched from a dedicated
+#    `verification-receipts` branch.
+#
+# Bootstrap: the FIRST PR that adds this gate cannot be gated by it (the base
+# revision has no checker yet), so both jobs report a notice instead of running
+# when the trusted base copy is absent. From the second PR on, the rule is
+# enforced, and the base copy can never be missing at that point.
+#
+# Prerequisite after this lands: create the `verification-receipts` branch (an
+# empty orphan branch is enough) and record a PASS receipt, with cited proof, for
+# each head that should land. Until that branch exists, every non-bootstrap PR is
+# refused, which is the intended fail-closed behaviour.
+#
+# Caveat (documented, not fixed here): under `on: pull_request` the WORKFLOW FILE
+# itself comes from the PR head unless a Repository Ruleset makes this a required
+# workflow. Protect the base branch and the receipts branch too.
+#
+# Files only; nothing is deployed.
+name: verification-gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verdict-receipt:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the PR head (the commit under test)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: head
+
+      - name: Check out the gate tool from the TRUSTED base revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          path: trusted
+
+      - name: Is the gate already in the base revision?
+        id: gate_base
+        run: |
+          if [ -f trusted/tools/verification-gate/gate/check.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Fetch the verification receipts from the trusted receipts branch
+        if: steps.gate_base.outputs.present == 'true'
+        working-directory: head
+        run: |
+          git fetch --depth=1 origin verification-receipts:verification-receipts || {
+            echo "No 'verification-receipts' branch; every head is unverified."; exit 1; }
+          mkdir -p .verification-receipts
+          git archive verification-receipts | tar -x -C .verification-receipts
+
+      # check.py refuses a receipt that is missing for the head SHA, is FAIL, is
+      # stale, carries NO cited proof, or cites a file/line that does not match
+      # the head revision (exit 5).
+      - name: Require a PASS receipt with cited proof for the exact head SHA
+        if: steps.gate_base.outputs.present == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/check.py" \
+            --repo "$GITHUB_WORKSPACE/head" \
+            --commit "$HEAD_SHA" \
+            --store "$GITHUB_WORKSPACE/head/.verification-receipts"
+
+      - name: Bootstrap (the gate is not in the base revision yet)
+        if: steps.gate_base.outputs.present != 'true'
+        run: |
+          echo "The verification gate is not in the base revision yet: this is the"
+          echo "bootstrap PR, so there is nothing trusted to run. Later PRs are enforced."
+
+  # Re-check the formal models (TLA+ and Lean 4) that back the gate's rule:
+  # TLC on the honest model must hold, TLC on each broken model must be caught
+  # with the rule named, and the Lean 4 proof must close with no `sorry`.
+  # The runner, its pinned expectations and the view come from the TRUSTED base
+  # revision; only the .tla/.cfg/.lean DATA under test is read from the PR head
+  # (via -SpecRoot). So a PR that breaks its own spec fails this job, but a PR
+  # cannot edit the checker or execute its own tooling.
+  formal-models:
+    runs-on: ubuntu-latest
+    # Compiling the PR's Lean executes untrusted code on this runner (Lean can
+    # run IO at elaboration time, e.g. a `#eval` in the spec or a nearby
+    # lakefile). This job must NEVER be given secrets or write permissions, must
+    # not use `pull_request_target`, and must not run on a self-hosted runner.
+    # The timeout bounds an elaboration-time DoS/OOM.
+    timeout-minutes: 10
+    steps:
+      - name: Check out the PR head (data only)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+
+      - name: Check out the TRUSTED base revision (this is what runs)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+
+      - name: Is the formal runner already in the base revision?
+        id: formal_base
+        run: |
+          if [ -f trusted/tools/verification-gate/formal/run_formal.ps1 ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Node (runs the vendored statechart skill)
+        if: steps.formal_base.outputs.present == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+
+      - name: Set up mise (the vendored skill installs TLC + Java through it)
+        if: steps.formal_base.outputs.present == 'true'
+        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+
+      - name: Install Lean 4.34.1 (pinned artifact + checksum, no curl|sh)
+        if: steps.formal_base.outputs.present == 'true'
+        working-directory: trusted
+        run: |
+          curl -sSL -o lean.zip https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.zip
+          echo "3013aba02bb8bf31b1cf8c9d956d60fb95bb1c10920dfe91abcaa59cb461ddac  lean.zip" | sha256sum -c -
+          unzip -q lean.zip
+          echo "LEAN_SYSROOT=$PWD/lean-4.34.1-linux" >> "$GITHUB_ENV"
+
+      - name: Run the formal models from the TRUSTED base, over the PR head specs
+        if: steps.formal_base.outputs.present == 'true'
+        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal
+
+      - name: Bootstrap (the formal runner is not in the base revision yet)
+        if: steps.formal_base.outputs.present != 'true'
+        run: |
+          echo "The formal runner is not in the base revision yet: this is the"
+          echo "bootstrap PR. Later PRs are enforced."
