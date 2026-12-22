@@ -117,13 +117,19 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           gh attestation verify evidence/evidence.json --repo "${{ github.repository }}" \
-            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml@refs/heads/main
+            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml
           python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/evidence.py" verify \
             --statement evidence/evidence.json \
             --repo "$GITHUB_WORKSPACE/head" \
             --head "$HEAD_SHA" \
             --expected-runner-sha "$BASE_SHA" \
             --out-root evidence-artifacts
+
+      - name: Fail when the attestation did not succeed
+        if: steps.evidence_base.outputs.present == 'true' && needs.attest.result != 'success'
+        run: |
+          echo "attest did not succeed (${{ needs.attest.result }}); refusing to pass without machine proof" >&2
+          exit 1
 
       # The check ladder's mapped feature runs. Like the formal job, this runs
       # the repository's own code on the runner, so it gets no secrets and no
@@ -282,4 +288,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh attestation verify evidence/evidence.json --repo "${{ github.repository }}" \
-            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml@refs/heads/main
+            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml

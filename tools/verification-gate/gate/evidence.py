@@ -11,7 +11,7 @@ revision and cannot be replayed for a different tree. CI signs the statement wit
 ``actions/attest`` (keyless Sigstore); this module builds the statement and
 verifies its BINDING only.
 
-Three things this module deliberately does not do, stated so a receipt never
+Four things this module deliberately does not do, stated so a receipt never
 claims more than was checked:
 
   * it does not verify the signature. That is ``gh attestation verify`` against
@@ -47,7 +47,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import fnmatch
 import hashlib
 import json
 import re
@@ -61,9 +60,18 @@ from gate import core  # noqa: E402
 STATEMENT_TYPE = "https://in-toto.io/Statement/v1"
 PREDICATE_TYPE = "https://openbot.dev/verification-evidence/v1"
 THEOREM = "Gate.reachable_safe"
-REQUIRED_ARTIFACTS = ("out-lean/report.md", "out-lean/facts.json", "out-honest/tlc.out")
-_BROKEN_TLC_OUT = "out-broken*/tlc.out"
-REQUIRED_ARTIFACT_GLOBS = (_BROKEN_TLC_OUT,)
+REQUIRED_ARTIFACTS = (
+    "out-lean/report.md",
+    "out-lean/facts.json",
+    "out-honest/report.md",
+    "out-honest/tlc.out",
+    "out-broken/report.md",
+    "out-broken/tlc.out",
+    "out-broken_sha/report.md",
+    "out-broken_sha/tlc.out",
+    "out-broken_tree/report.md",
+    "out-broken_tree/tlc.out",
+)
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -88,14 +96,6 @@ def collect_artifacts(out_root: Path) -> dict:
         if not path.is_file():
             raise core.GateError(f"required artifact {rel} is missing from {out_root}")
         out[rel] = artifact_digest(path)
-    for pattern in REQUIRED_ARTIFACT_GLOBS:
-        matched = sorted(out_root.glob(pattern))
-        if not matched:
-            raise core.GateError(
-                f"required artifact matching {pattern} is missing from {out_root}"
-            )
-        for path in matched:
-            out[path.relative_to(out_root).as_posix()] = artifact_digest(path)
     return out
 
 
@@ -180,11 +180,15 @@ def verify_statement(statement: object, repo: str | Path, head: str,
         entry = artifacts.get(rel)
         if not isinstance(entry, dict) or not _HEX64.match(str(entry.get("sha256", ""))):
             return f"statement is missing a hashed {rel}"
-        if not isinstance(entry.get("bytes"), int) or entry["bytes"] <= 0:
+        bytes_ = entry.get("bytes")
+        if not isinstance(bytes_, int) or isinstance(bytes_, bool) or bytes_ <= 0:
             return f"statement records {rel} as empty"
-    for pattern in REQUIRED_ARTIFACT_GLOBS:
-        if not any(fnmatch.fnmatch(name, pattern) for name in artifacts):
-            return f"statement is missing a caught-broken-model artifact ({pattern})"
+    for name, entry in artifacts.items():
+        if not isinstance(entry, dict) or not _HEX64.match(str(entry.get("sha256", ""))):
+            return f"statement artifact {name} has no valid sha256"
+        bytes_ = entry.get("bytes")
+        if not isinstance(bytes_, int) or isinstance(bytes_, bool) or bytes_ <= 0:
+            return f"statement records {name} as empty or invalid"
     return None
 
 
