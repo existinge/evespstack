@@ -343,6 +343,68 @@ class GateTests(unittest.TestCase):
         r = self.run_check(self.sha_a)
         self.assertEqual(r.returncode, core.EXIT_FAIL, r.stderr)
 
+    def test_receipt_omits_task_and_handoff_by_default(self) -> None:
+        obj = self.pass_receipt()
+        self.assertNotIn("task_id", obj)
+        self.assertNotIn("handoff_ref", obj)
+        core.validate_receipt(obj)
+
+    def test_receipt_carries_stripped_task_and_handoff(self) -> None:
+        obj = core.make_receipt(
+            self.repo, self.sha_a, "test-verifier", "unit-test", "PASS",
+            timestamp="2026-01-01T00:00:00Z",
+            proof=[core.make_file_citation(self.repo, self.sha_a, "app.txt", 1)],
+            task_id="  task-1  ", handoff_ref="  handoff-xyz  ",
+        )
+        self.assertEqual(obj["task_id"], "task-1")
+        self.assertEqual(obj["handoff_ref"], "handoff-xyz")
+        core.validate_receipt(obj)
+        self.write_obj(f"{self.sha_a}.json", obj)
+        r = self.run_check(self.sha_a)
+        self.assertEqual(r.returncode, core.EXIT_OK, r.stderr)
+
+    def test_blank_task_or_handoff_is_refused(self) -> None:
+        for field in ("task_id", "handoff_ref"):
+            with self.assertRaises(core.GateError):
+                core.make_receipt(
+                    self.repo, self.sha_a, "test-verifier", "unit-test", "PASS",
+                    timestamp="2026-01-01T00:00:00Z",
+                    proof=[core.make_file_citation(self.repo, self.sha_a, "app.txt", 1)],
+                    **{field: "   "},
+                )
+
+    def test_non_string_task_or_handoff_is_refused(self) -> None:
+        with self.assertRaises(core.GateError):
+            core.make_receipt(
+                self.repo, self.sha_a, "test-verifier", "unit-test", "PASS",
+                timestamp="2026-01-01T00:00:00Z",
+                proof=[core.make_file_citation(self.repo, self.sha_a, "app.txt", 1)],
+                task_id=123,
+            )
+
+    def test_validate_receipt_refuses_blank_link(self) -> None:
+        obj = self.pass_receipt()
+        obj["task_id"] = "   "
+        with self.assertRaises(core.GateError):
+            core.validate_receipt(obj)
+        obj["task_id"] = "ok"
+        obj["handoff_ref"] = ""
+        with self.assertRaises(core.GateError):
+            core.validate_receipt(obj)
+
+    def test_record_forwards_task_and_handoff_flags(self) -> None:
+        r = subprocess.run(
+            [sys.executable, str(RECORD), "--repo", str(self.repo), "--commit", self.sha_a,
+             "--verifier", "test-verifier", "--method", "unit-test", "--verdict", "PASS",
+             "--store", str(self.store), "--cite-file", "app.txt:1",
+             "--task-id", "task-1", "--handoff-ref", "handoff-xyz"],
+            capture_output=True, text=True,
+        )
+        self.assertEqual(r.returncode, core.EXIT_OK, r.stderr)
+        obj = json.loads((self.store / f"{self.sha_a}.json").read_text(encoding="utf-8"))
+        self.assertEqual(obj["task_id"], "task-1")
+        self.assertEqual(obj["handoff_ref"], "handoff-xyz")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

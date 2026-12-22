@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--verdict", required=True, choices=list(core.ALL_VERDICTS))
     parser.add_argument("--notes", default="")
     parser.add_argument("--store", default=None)
+    parser.add_argument("--task-id", default=None)
+    parser.add_argument("--handoff-ref", default=None)
     parser.add_argument(
         "--cite-file", action="append", metavar="PATH:LINE", default=[],
         help="cited source: a repo-relative path and a 1-based line number (repeatable)",
@@ -58,7 +60,8 @@ def main(argv: list[str] | None = None) -> int:
             proof.append(json.loads(raw))
         receipt = core.make_receipt(
             args.repo, args.commit, args.verifier, args.method, args.verdict,
-            args.notes, proof=proof,
+            args.notes, proof=proof, task_id=args.task_id,
+            handoff_ref=args.handoff_ref,
         )
         store = args.store or core.default_store(args.repo)
         path = core.write_receipt(store, receipt)

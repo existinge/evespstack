@@ -110,6 +110,15 @@ def default_store(repo: str | os.PathLike[str]) -> Path:
     return Path(repo) / ".verification-receipts"
 
 
+def _optional_link(value: object, name: str) -> str | None:
+    """A stripped optional link value; None when omitted, else a non-empty str."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise GateError(f"{name} must be a non-empty string when provided")
+    return value.strip()
+
+
 def make_receipt(
     repo: str | os.PathLike[str],
     commit: str,
@@ -119,12 +128,18 @@ def make_receipt(
     notes: str = "",
     timestamp: str | None = None,
     proof: list[dict] | None = None,
+    task_id: str | None = None,
+    handoff_ref: str | None = None,
 ) -> dict:
     """Build a receipt dict for *commit* (resolved to its full SHA).
 
     A PASS / PASS+NOTES receipt must carry *proof*: a non-empty list of
     citations. Each citation is checked to match *commit* here, so a PASS whose
     proof does not match the revision cannot be recorded by accident.
+
+    An optional *task_id* and *handoff_ref* link the receipt to a task closure.
+    Each is stored stripped when provided and omitted when None, so existing
+    receipt@2 records are unchanged.
     """
     if verdict not in ALL_VERDICTS:
         raise GateError(f"verdict must be one of {ALL_VERDICTS}, got {verdict!r}")
@@ -145,7 +160,7 @@ def make_receipt(
         timestamp = (
             datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         )
-    return {
+    receipt = {
         "schema": SCHEMA,
         "repo": repo_id(repo),
         "commit": sha,
@@ -157,6 +172,13 @@ def make_receipt(
         "proof": proof,
         "notes": notes,
     }
+    task_id = _optional_link(task_id, "task_id")
+    handoff_ref = _optional_link(handoff_ref, "handoff_ref")
+    if task_id is not None:
+        receipt["task_id"] = task_id
+    if handoff_ref is not None:
+        receipt["handoff_ref"] = handoff_ref
+    return receipt
 
 
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -329,6 +351,9 @@ def validate_receipt(obj: object) -> dict:
             raise GateError("receipt 'proof' must be a list of citations")
         for i, cit in enumerate(proof):
             validate_citation(cit, i)
+    for link in ("task_id", "handoff_ref"):
+        if link in obj and (not isinstance(obj[link], str) or not obj[link].strip()):
+            raise GateError(f"receipt field {link!r} must be a non-empty string")
     return obj
 
 
