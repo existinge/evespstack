@@ -9,16 +9,6 @@
 #  * receipts live outside the audited tree, fetched from a dedicated
 #    `verification-receipts` branch.
 #
-# Bootstrap: the FIRST PR that adds this gate cannot be gated by it (the base
-# revision has no checker yet), so both jobs report a notice instead of running
-# when the trusted base copy is absent. From the second PR on, the rule is
-# enforced, and the base copy can never be missing at that point.
-#
-# Prerequisite after this lands: create the `verification-receipts` branch (an
-# empty orphan branch is enough) and record a PASS receipt, with cited proof, for
-# each head that should land. Until that branch exists, every non-bootstrap PR is
-# refused, which is the intended fail-closed behaviour.
-#
 # Caveat (documented, not fixed here): under `on: pull_request` the WORKFLOW FILE
 # itself comes from the PR head unless a Repository Ruleset makes this a required
 # workflow. Protect the base branch and the receipts branch too.
@@ -53,17 +43,7 @@ jobs:
           fetch-depth: 1
           path: trusted
 
-      - name: Is the gate already in the base revision?
-        id: gate_base
-        run: |
-          if [ -f trusted/tools/verification-gate/gate/check.py ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Fetch the verification receipts from the trusted receipts branch
-        if: steps.gate_base.outputs.present == 'true'
         working-directory: head
         run: |
           git fetch --depth=1 origin verification-receipts:verification-receipts || {
@@ -75,11 +55,10 @@ jobs:
       # stale, carries NO cited proof, or cites a file/line that does not match
       # the head revision (exit 5).
       - name: Require a PASS receipt with cited proof for the exact head SHA
-        if: steps.gate_base.outputs.present == 'true'
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/check.py" \
+          python3 -I -B "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/check.py" \
             --repo "$GITHUB_WORKSPACE/head" \
             --commit "$HEAD_SHA" \
             --store "$GITHUB_WORKSPACE/head/.verification-receipts"
@@ -90,7 +69,6 @@ jobs:
       # be that approver's login, so the receipt and the approval cannot be
       # swapped for one another.
       - name: Require one authenticated non-author approval on the exact head
-        if: steps.gate_base.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -98,7 +76,7 @@ jobs:
         run: |
           gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews" > "$RUNNER_TEMP/reviews.json"
           gh api --paginate --slurp "repos/$REPO/pulls/$PR/commits" > "$RUNNER_TEMP/commits.json"
-          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/pr_review.py" \
+          python3 -I -B "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/pr_review.py" \
             --pr "$GITHUB_EVENT_PATH" \
             --reviews "$RUNNER_TEMP/reviews.json" \
             --commits "$RUNNER_TEMP/commits.json" \
@@ -107,26 +85,46 @@ jobs:
       # The check ladder's mapped feature runs. Like the formal job, this runs
       # the repository's own code on the runner, so it gets no secrets and no
       # write permission. A missing manifest is reported, not treated as a pass.
-      - name: Run mapped checks on the parent and the head (when mapped)
-        if: steps.gate_base.outputs.present == 'true'
+      - name: Run the trusted mapped checks on the parent and the head
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ ! -f "$GITHUB_WORKSPACE/head/.verification/checks.json" ]; then
-            echo "No .verification/checks.json in this repo: no mapped checks to run (prose only)."
-            exit 0
-          fi
-          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/ladder.py" \
+          python3 -I -B "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/ladder.py" \
             --repo "$GITHUB_WORKSPACE/head" \
             --base "$BASE_SHA" \
-            --head "$HEAD_SHA"
+            --head "$HEAD_SHA" \
+            --manifest "$GITHUB_WORKSPACE/trusted/.verification/checks.json" \
+            --require-map-for-code
 
-      - name: Bootstrap (the gate is not in the base revision yet)
-        if: steps.gate_base.outputs.present != 'true'
+  gate-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the PR head (the code under test)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+
+      - name: Check out the TRUSTED base revision (the tests that run)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: trusted
+
+      - name: Run the trusted base tests against the head's gate code
         run: |
-          echo "The verification gate is not in the base revision yet: this is the"
-          echo "bootstrap PR, so there is nothing trusted to run. Later PRs are enforced."
+          mkdir -p "$RUNNER_TEMP/gate-base-tests"
+          cp -r head/tools/verification-gate/. "$RUNNER_TEMP/gate-base-tests/"
+          rm -rf "$RUNNER_TEMP/gate-base-tests/tests"
+          cp -r trusted/tools/verification-gate/tests "$RUNNER_TEMP/gate-base-tests/tests"
+          cd "$RUNNER_TEMP/gate-base-tests"
+          python3 -I -B -m unittest discover -s tests -v
+
+      - name: Run the head's own gate tests in place
+        working-directory: head/tools/verification-gate
+        run: python3 -I -B -m unittest discover -s tests -v
 
   # Re-check the formal models (TLA+ and Lean 4) that back the gate's rule:
   # TLC on the honest model must hold, TLC on each broken model must be caught
@@ -156,27 +154,15 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: trusted
 
-      - name: Is the formal runner already in the base revision?
-        id: formal_base
-        run: |
-          if [ -f trusted/tools/verification-gate/formal/run_formal.ps1 ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-          fi
-
       - name: Set up Node (runs the vendored statechart skill)
-        if: steps.formal_base.outputs.present == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '24'
 
       - name: Set up mise (the vendored skill installs TLC + Java through it)
-        if: steps.formal_base.outputs.present == 'true'
         uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
 
       - name: Install Lean 4.34.1 (pinned artifact + checksum, no curl|sh)
-        if: steps.formal_base.outputs.present == 'true'
         working-directory: trusted
         run: |
           curl -sSL -o lean.zip https://github.com/leanprover/lean4/releases/download/v4.34.1/lean-4.34.1-linux.zip
@@ -185,11 +171,4 @@ jobs:
           echo "LEAN_SYSROOT=$PWD/lean-4.34.1-linux" >> "$GITHUB_ENV"
 
       - name: Run the formal models from the TRUSTED base, over the PR head specs
-        if: steps.formal_base.outputs.present == 'true'
         run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal
-
-      - name: Bootstrap (the formal runner is not in the base revision yet)
-        if: steps.formal_base.outputs.present != 'true'
-        run: |
-          echo "The formal runner is not in the base revision yet: this is the"
-          echo "bootstrap PR. Later PRs are enforced."
