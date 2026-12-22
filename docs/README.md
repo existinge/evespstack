@@ -4,7 +4,7 @@ evespstack is our workspace packaged like a plugin. This is the short guide.
 
 ## layout
 
-```
+```text
 evespstack/
   plugin.json             plugin metadata (agent-plugins.org schema)
   .cursor-plugin/         Cursor adapter metadata

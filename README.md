@@ -21,7 +21,7 @@ Until it has a marketplace listing, install it from this repository directly and
 ### skills
 
 | skill | what it is for |
-|---|---|
+| --- | --- |
 | [design-openbot-agent](skills/design-openbot-agent/SKILL.md) | design one tight, single-job OpenBot agent from a short intake |
 | [eve-workforce-kernel](skills/eve-workforce-kernel/SKILL.md) | coordinate the fleet: shared ledgers, the usage governor, handoff and bridge rules |
 | [signal-to-voice-content-flow](skills/signal-to-voice-content-flow/SKILL.md) | turn public posts and voice notes into original, verified, voice-matched drafts |

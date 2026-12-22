@@ -67,9 +67,9 @@ def load_manifest(path: Path) -> list[dict]:
     try:
         obj = json.loads(path.read_text(encoding="utf-8-sig"))
     except OSError as exc:
-        raise core.GateError(f"cannot read manifest {path}: {exc}")
+        raise core.GateError(f"cannot read manifest {path}: {exc}") from exc
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise core.GateError(f"manifest {path} is not valid JSON: {exc}")
+        raise core.GateError(f"manifest {path} is not valid JSON: {exc}") from exc
     if not isinstance(obj, dict) or obj.get("schema") != SCHEMA:
         raise core.GateError(f"manifest schema must be {SCHEMA!r}")
     checks = obj.get("checks")

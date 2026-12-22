@@ -5,7 +5,7 @@ The OpenBot seats we run, by job. Each has one job, one voice and explicit anti-
 ## core
 
 | agent | job |
-|---|---|
+| --- | --- |
 | Eve COS | chief of staff: general assistant that routes work across the fleet |
 | Scholar | research advisor; reads sources and advises, cites everything |
 | Forge | generalist coding agent: clear requests into working, verified changes |
@@ -20,14 +20,14 @@ The OpenBot seats we run, by job. Each has one job, one voice and explicit anti-
 ## telstar
 
 | agent | job |
-|---|---|
+| --- | --- |
 | TelstarHQ | on-demand Telstar worker: design notes, docs, issue write-ups, test plans |
 | Telstar Researcher | steady scheduled research pass on Telstar architectures |
 
 ## review and build loop
 
 | agent | job |
-|---|---|
+| --- | --- |
 | Lint Desk | markdown and code linting, every finding at file:line |
 | Security Reviewer | security risks ranked by impact, with code evidence and a fix |
 | Change Reviewer | bugs that will break, with a trigger and the smallest fix |
@@ -39,7 +39,7 @@ The OpenBot seats we run, by job. Each has one job, one voice and explicit anti-
 ## project and personal
 
 | agent | job |
-|---|---|
+| --- | --- |
 | Concept Artist | concept art as real, collectible 3D and 2D assets |
 | Asset Producer | makes ornament assets with clean provenance |
 | Mobile Craft | fluid player and binder on a mid-range phone |

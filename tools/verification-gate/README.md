@@ -24,8 +24,8 @@ only `subprocess`, `json`, `hashlib`, `datetime`, `argparse`.
 
 ## Layout
 
-```
-verification-gate/
+```text
+tools/verification-gate/
   gate/
     core.py      receipt schema, artifact hashing, evaluate() and exit codes
     check.py     CLI: the gate (exit 0 only on a matching PASS receipt)

@@ -189,7 +189,7 @@ def _blob_text(repo: str | os.PathLike[str], sha: str, path: str) -> str:
     try:
         return p.stdout.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise GateError(f"{path} at {sha[:12]} is not valid UTF-8: {exc}")
+        raise GateError(f"{path} at {sha[:12]} is not valid UTF-8: {exc}") from exc
 
 
 def _blob_lines(text: str) -> list[str]:

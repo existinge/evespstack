@@ -48,7 +48,7 @@ hash** it inspected. A change may land only when:
 pwsh -NoProfile -File C:\Users\exist\OpenBot\Shared\projects\verification-gate\formal\run_formal.ps1
 ```
 
-```
+```text
 [PASS] TLC honest model holds (exit 0, all rules)
         exit 0; holds TypeOK, VerifiedOnlyIfReceiptMatches, FailedNeverMerges, StaleBlocks, NoDeadlock; breaks none
 [PASS] TLC broken model caught (exit 1, binding + FAIL removed)
@@ -74,7 +74,7 @@ changes after verification** -> merge on a stale or mismatched PASS.
 pwsh -NoProfile -File C:\Users\exist\OpenBot\Shared\projects\verification-gate\formal\tests\runner_selftest.ps1
 ```
 
-```
+```text
 [PASS] clean run passes (exit 0, expected 0)
 [PASS] honest config with invariants deleted fails (exit 1, expected 1)
 [PASS] broken model that breaks only TypeOK fails (exit 1, expected 1)
@@ -97,7 +97,7 @@ runner_selftest: all fail-closed checks PASS
 | A2 | fake `STATECHART` that prints the right strings | PASS exit 0 | FAIL exit 1 (`STATECHART ... not the vendored copy`) |
 | B3 | Lean `failedSha : Option Nat` overwritten, then merged | exit 0 (unsound) | blocked: `fail_never_forgotten` + `sre_replay_blocked` prove the FAIL cannot be dropped |
 | C4 | SHA-match with tree-mismatch (and vice versa) untested | n/a | `EditSha`/`EditTree` added; `gate_broken_sha`/`gate_broken_tree` caught, each path named |
-| D5 | CI runs the PR head's runner and view | untrusted exec | CI runs the TRUSTED base copy; head is data only; actions pinned by SHA; no curl|sh |
+| D5 | CI runs the PR head's runner and view | untrusted exec | CI runs the TRUSTED base copy; head is data only; actions pinned by SHA; no curl-to-shell |
 | D6 | pre-push calls powershell.exe without a policy bypass | blocked under Restricted | `-NoProfile -ExecutionPolicy Bypass`; live push blocks, then passes, then blocks as stale |
 
 ## Second SRE pass: the three remaining gaps

@@ -30,7 +30,7 @@ The schedule is a pacing curve, not a list of rewards. The job is to keep the ne
 
 ## Output
 
-```
+```text
 step  k   action            minutes   cumulative   earns            tier
 ```
 

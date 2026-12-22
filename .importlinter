@@ -1,0 +1,12 @@
+[importlinter]
+root_package = gate
+
+[importlinter:contract:core-stays-dependency-light]
+name = core must not import a CLI; keep gate/core.py standard-library only, move shared code into core
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    gate.core
+forbidden_modules =
+    gate.check
+    gate.record

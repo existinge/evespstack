@@ -1,0 +1,53 @@
+name: repo-hygiene
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  HYGIENE_BRANCH: hygiene-tools
+
+jobs:
+  hygiene:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: head
+
+      - name: Fetch repo-hygiene from its own trusted branch
+        run: |
+          git -C head fetch --depth=1 origin "$HYGIENE_BRANCH:$HYGIENE_BRANCH" || {
+            echo "No '$HYGIENE_BRANCH' branch: repo-hygiene is not installed." >&2
+            exit 1
+          }
+          mkdir -p "$RUNNER_TEMP/hygiene"
+          git -C head archive "$HYGIENE_BRANCH" | tar -x -C "$RUNNER_TEMP/hygiene"
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+
+      - name: Install repo-hygiene JS tools
+        run: npm --prefix "$RUNNER_TEMP/hygiene" ci
+
+      - name: Install the pinned Python check tools
+        run: |
+          python3 -m pip install --user "ruff==0.17.8" "import-linter==2.18"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Run repo-hygiene checks on the PR head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PYTHONPATH: ${{ github.workspace }}/head/tools/verification-gate
+        run: |
+          python3 -B "$RUNNER_TEMP/hygiene/scripts/run_hygiene.py" \
+            --root "$GITHUB_WORKSPACE/head" \
+            --base "$BASE_SHA"

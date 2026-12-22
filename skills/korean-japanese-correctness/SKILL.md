@@ -35,6 +35,7 @@ One table, hardest finding first:
 |---|---|---|---|---|
 
 Then:
+
 - **Tag errors** — any line whose original/authored label does not match its source.
 - **Register drift** — every place the speech level changes without reason.
 - **Open questions** — lines where two renderings are both defensible and only the product owner can choose, each with the consequence of each choice.

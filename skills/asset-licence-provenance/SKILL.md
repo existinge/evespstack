@@ -35,6 +35,7 @@ An asset with no licence file is not free; it is unknown, and unknown is the sam
 |---|---|---|---|---|---|---|
 
 Then:
+
 - **Blocked** — each one, with the clause or the missing fact that blocks it, and a licence-clean replacement if you know one.
 - **Duties to ship** — the exact attribution text and its required location.
 - **Unproven** — what is missing and where to get it.
