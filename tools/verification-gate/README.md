@@ -7,10 +7,6 @@ counts if it still describes the code") made executable.
 Local only, standard-library Python, no deploy. Dependency-light: `gate/` uses
 only `subprocess`, `json`, `hashlib`, `datetime`, `argparse`.
 
-In **evespstack** this package lives at `tools/verification-gate/`, enforced by
-`.github/workflows/verify-gate.yml` and (when installed) the hook at
-`tools/verification-gate/hooks/pre-push`.
-
 ## How it works
 
 - A **receipt** is a JSON verdict bound to a full commit SHA and to the SHA-256
@@ -29,18 +25,20 @@ In **evespstack** this package lives at `tools/verification-gate/`, enforced by
 ## Layout
 
 ```
-tools/verification-gate/
+verification-gate/
   gate/
-    core.py      receipt schema, cited proof, artifact hashing, evaluate(), exit codes
-    check.py     CLI: the gate (exit 0 only on a matching PASS receipt with cited proof)
-    record.py    CLI: record a verdict, with --cite-file / --cite-json proof
-  hooks/pre-push        local hook: block an unverified push (not auto-installed)
+    core.py      receipt schema, artifact hashing, evaluate() and exit codes
+    check.py     CLI: the gate (exit 0 only on a matching PASS receipt)
+    record.py    CLI: record a verdict for a commit
+    pr_review.py CLI: require one authenticated non-author approval on a PR head
+    ladder.py    CLI: run mapped checks on the parent and the head
+  hooks/pre-push        example local hook: block an unverified push
+  .github/workflows/verify-gate.yml   example PR check on the head SHA
   examples/receipt.example.json
   tests/test_gate.py    tests on a real local git repo (unittest)
   formal/               the gate's rule, checked live with TLC and Lean 4
+  Pilot5-verification-gate-2026-12-22.md   report
 ```
-
-The PR check is at the repo root: `.github/workflows/verify-gate.yml`.
 
 ## Receipt format
 
@@ -87,13 +85,13 @@ empty, or a citation that does not match the revision is refused (exit `5`).
 ## Use
 
 ```sh
-# from the repo root; record a verdict for the head, citing the exact source
-python tools/verification-gate/gate/record.py --repo . --commit HEAD \
+# record a verdict for the current head, citing the exact source that proves it
+python gate/record.py --repo /path/to/repo --commit HEAD \
   --verifier "SRE <agent-id>" --method "TLA+/TLC + review" --verdict PASS \
-  --cite-file tools/verification-gate/gate/core.py:42
+  --cite-file gate/core.py:42
 
 # run the gate against a commit (0 = verified, non-zero = blocked)
-python tools/verification-gate/gate/check.py --repo . --commit "$(git rev-parse HEAD)"
+python gate/check.py --repo /path/to/repo --commit "$(git -C /path/to/repo rev-parse HEAD)"
 echo "exit=$?"
 ```
 
@@ -104,8 +102,43 @@ command citation. A `PASS` recorded with neither is refused with exit `4`.
 Exit codes: `0` verified, `1` no receipt, `2` FAIL verdict, `3` stale
 (receipt for a different revision, or the artifact hash drifted), `4`
 usage/git/receipt error, `5` a matching PASS carries no cited proof or a
-citation that does not match the revision. The reason is printed to stderr
-unless it is a pass.
+citation that does not match the revision, `6` no authenticated non-author
+approval on the PR head, `7` a mapped check failed on the parent or the head.
+The reason is printed to stderr unless it is a pass.
+
+### A FAIL is terminal for its commit
+
+A FAIL receipt is written to its own immutable file (`<sha>.fail.json`) and is
+never overwritten. `record.py` refuses to write a PASS for a commit that already
+carries a FAIL, and `check.py` refuses it even if such a PASS file is written by
+hand: a FAIL describes a defect in that exact tree, so it cannot be cleared by a
+later PASS on the same commit. The fix is a new commit, which has its own SHA.
+
+### One authenticated non-author approval (PR path)
+
+`gate/pr_review.py` requires one approval for the exact head SHA from a reviewer
+who is not an author of the change (the PR author and every commit author are
+excluded). An approval of an older `commit_id` is stale, and a later
+`CHANGES_REQUESTED`/`DISMISSED` supersedes an earlier approval. The reviews and
+commits are read from the authenticated GitHub API with the workflow's read-only
+token, so a `login` is the identity GitHub authenticated; the PASS receipt's
+`verifier` must be that approver's login. A self-approval is reported and
+refused (exit `6`), never silently ignored. This guards recorded and synthetic
+approvals; GitHub itself already blocks a user from approving their own PR, so
+that block alone is not the evidence. GitHub's own reviews are data: they cannot
+substitute for the receipt, and the receipt cannot substitute for the approval.
+
+### Mapped checks on parent and head
+
+`gate/ladder.py` reads `.verification/checks.json` and runs each mapped check in
+a detached worktree of the base commit and of the head. A required check must
+exit `0` on both revisions (a test that only passes after the change proves
+nothing about the parent), its mapped `paths` must exist at the head, and
+`compare: "same_stdout"` also requires identical output. A missing manifest is
+an error, not a pass; CI runs this step only when the manifest exists and says
+so plainly when there is nothing mapped. The commands are the repository's own
+code, so run this where untrusted code is acceptable (no secrets, no write
+token).
 
 `--store <dir>` overrides the receipt directory; `VERIFICATION_RECEIPTS` sets the
 default. `VERIFICATION_GATE_DIR` points the hook at `gate/check.py`.
@@ -120,14 +153,6 @@ default. `VERIFICATION_GATE_DIR` points the hook at `gate/check.py`.
 - **CI:** `.github/workflows/verify-gate.yml` checks a PR's head SHA against
   receipts fetched from a `verification-receipts` branch, and enforces the same
   cited-proof rule through `check.py`. Files only; nothing is deployed.
-  - The runner and the formal checker are taken from the **base** revision, so a
-    PR cannot edit them to pass itself. The first PR that adds the gate (the
-    bootstrap PR) therefore reports a notice instead of running; later PRs are
-    enforced.
-  - Prerequisite: after this lands, create the `verification-receipts` branch
-    (an empty orphan branch is enough) and record a PASS receipt with cited
-    proof for each head that should land. Until the branch exists, every
-    non-bootstrap PR is refused (fail closed).
 
 ## Formal models (live)
 
@@ -147,7 +172,7 @@ live, reusing a VENDORED copy of the pstack `statechart` skill (under
 | `formal/tests/runner_selftest.ps1` | proves the runner fails closed (deleted-invariant config, a broken model that breaks only TypeOK, a broader broken model with an extra break, a broken spec root, a broken spec-root Lean file, a fake STATECHART). |
 
 ```sh
-# from tools/verification-gate/ (needs node, mise for TLC, and Lean 4.34.1)
+# from the repo root (needs node, mise for TLC, and Lean 4.34.1)
 pwsh -NoProfile -File formal/run_formal.ps1
 pwsh -NoProfile -File formal/tests/runner_selftest.ps1
 ```
@@ -216,4 +241,13 @@ an empty proof) is refused; a citation that does not match the revision, names
 an absent file, or points past the last line is refused; a citation path that
 escapes the repo is unreadable; a command citation with a matching artifact
 passes and with an absent artifact is refused; `record.py` refuses to write a
-PASS without proof or with a citation that does not match.
+PASS without proof or with a citation that does not match. On the loop findings
+(2026-12-22): a FAIL then a PASS on one commit is refused and the CHECK stays
+FAIL, a later PASS file cannot clear a FAIL, a legacy FAIL in the PASS slot
+cannot be overwritten, and two FAILs never overwrite each other. `test_pr_review`
+proves an author's approval is refused for them and never counts for anyone
+else, a commit author is excluded, a stale or superseded approval is not an
+approval, and the receipt's verifier must be the eligible approver.
+`test_ladder` proves a mapped check runs on parent and head, a head-only pass is
+caught, stdout drift is caught, an absent mapped path blocks, and the manifest
+is required.

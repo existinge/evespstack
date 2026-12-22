@@ -290,6 +290,49 @@ class GateTests(unittest.TestCase):
         self.assertEqual(r.returncode, core.EXIT_ERROR, r.stderr)
         self.assertIn("does not match revision", r.stderr)
 
+    # -- a FAIL on a commit is irreversible (Grok Bot loop, 2026-12-22) ------
+
+    def test_fail_on_a_commit_cannot_be_cleared_by_a_later_pass(self) -> None:
+        self.assertEqual(self.run_record(self.sha_a, "FAIL").returncode, core.EXIT_OK)
+        r = self.run_record(self.sha_a, "PASS")
+        self.assertEqual(r.returncode, core.EXIT_ERROR, r.stderr)
+        self.assertIn("irreversible", r.stderr)
+        chk = self.run_check(self.sha_a)
+        self.assertEqual(chk.returncode, core.EXIT_FAIL, chk.stderr)
+
+    def test_fail_receipt_keeps_its_own_immutable_file(self) -> None:
+        self.run_record(self.sha_a, "FAIL")
+        fail_files = list(self.store.glob(f"{self.sha_a}.fail*.json"))
+        self.assertEqual(len(fail_files), 1)
+        self.run_record(self.sha_a, "PASS")
+        self.assertEqual(len(list(self.store.glob(f"{self.sha_a}.fail*.json"))), 1)
+        self.assertFalse((self.store / f"{self.sha_a}.json").exists())
+
+    def test_two_fails_for_one_commit_never_overwrite_each_other(self) -> None:
+        self.run_record(self.sha_a, "FAIL")
+        self.run_record(self.sha_a, "FAIL")
+        self.assertEqual(len(list(self.store.glob(f"{self.sha_a}.fail*.json"))), 2)
+        r = self.run_check(self.sha_a)
+        self.assertEqual(r.returncode, core.EXIT_FAIL, r.stderr)
+
+    def test_a_later_pass_file_still_cannot_clear_a_fail(self) -> None:
+        self.run_record(self.sha_a, "FAIL")
+        obj = self.pass_receipt()
+        obj["timestamp"] = "2099-01-01T00:00:00Z"
+        self.write_obj(f"{self.sha_a}.json", obj)
+        r = self.run_check(self.sha_a)
+        self.assertEqual(r.returncode, core.EXIT_FAIL, r.stderr)
+
+    def test_legacy_fail_in_the_pass_slot_cannot_be_overwritten(self) -> None:
+        # A store written before this fix kept the FAIL at <sha>.json; a PASS
+        # must still refuse to erase it.
+        self.write_raw_receipt(f"{self.sha_a}.json", verdict="FAIL")
+        r = self.run_record(self.sha_a, "PASS")
+        self.assertEqual(r.returncode, core.EXIT_ERROR, r.stderr)
+        self.assertIn("irreversible", r.stderr)
+        chk = self.run_check(self.sha_a)
+        self.assertEqual(chk.returncode, core.EXIT_FAIL, chk.stderr)
+
     def test_fail_receipt_needs_no_proof(self) -> None:
         obj = core.make_receipt(
             self.repo, self.sha_a, "test-verifier", "unit-test", "FAIL",
