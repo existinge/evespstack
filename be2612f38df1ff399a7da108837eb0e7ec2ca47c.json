@@ -1,0 +1,55 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "be2612f38df1ff399a7da108837eb0e7ec2ca47c",
+  "verifier": "Sr. E <agent-be5e46b2-0767-427d-9afe-1f7403bde4f3>",
+  "method": "Post-sync head of the verified cffe851 wiring (git tree identical, 85a41342); both independent re-checks PASS on the same content",
+  "timestamp": "2026-12-22T20:45:39Z",
+  "verdict": "PASS+NOTES",
+  "artifacts_sha256": "d20dd468dd98aa1ba4d5c7d324ff1e9b32f7a2b64e30d89103338d912c40d4f9",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 63,
+      "sha256": "d79c1314b3db8955737d2ec178dccc997181f2425ad415f3fa60177690443632"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 186,
+      "sha256": "d530e0e9bcae69e3138ed0ac2aef20f98856c2f65fd09db67e48a0eb7839c82f"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/tests/test_attestation.py",
+      "line": 80,
+      "sha256": "840a627f815a36a0eee92188903d8c7468087e5827a26b620f85721907a8d90d"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 121,
+      "sha256": "17344a18f6b642eee161d7d8f7d7ccc36019d9071dca6383d56e17be1f011f9a"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 293,
+      "sha256": "17344a18f6b642eee161d7d8f7d7ccc36019d9071dca6383d56e17be1f011f9a"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 126,
+      "sha256": "6747b2f123bd06aede2af77c7dc049bb7e83c7d7cd7ff3e0e0ce2b8f96eb094b"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 239,
+      "sha256": "6747b2f123bd06aede2af77c7dc049bb7e83c7d7cd7ff3e0e0ce2b8f96eb094b"
+    }
+  ],
+  "notes": "Content identical to cffe851: Security Reviewer 14/14 with the runner-SHA refusal proved, Sr. E PASS on the artifact binding. Live attest job signed and verified on the same tree."
+}
