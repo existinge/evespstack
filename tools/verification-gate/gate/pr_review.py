@@ -12,9 +12,13 @@ Rules, fail closed:
     exact head SHA (an approval of an older revision is stale), and it is that
     reviewer's latest review (a later CHANGES_REQUESTED or DISMISSED supersedes
     an earlier APPROVED);
+  * a review by a GitHub App (``user.type == "Bot"``) never counts as the human
+    approval;
   * the PR author and every author of the head's commits are excluded, so an
     author can never approve their own change, and a self-approval is reported
-    as such instead of being silently ignored;
+    as such instead of being silently ignored; a change whose commit author has
+    no linked GitHub account is refused, because an unlinked author cannot be
+    excluded and so the approval is not demonstrably independent;
   * the PASS receipt's ``verifier`` must be one of the eligible non-author
     approvers, so the receipt is bound to the independent approval;
   * at least one eligible approver is required.
@@ -75,6 +79,32 @@ def _login(obj: object) -> str | None:
     return None
 
 
+def _is_bot(obj: object) -> bool:
+    """True for a GitHub App actor, whose approval is not a human approval."""
+    return isinstance(obj, dict) and obj.get("type") == "Bot"
+
+
+def unattributed_authors(commits: list[dict]) -> list[str]:
+    """Commit author/committer emails that have no linked GitHub account.
+
+    An unlinked identity cannot be added to the excluded author set, so a single
+    non-author approval cannot be shown to be independent of it; fail closed.
+    """
+    out: set[str] = set()
+    for commit in commits:
+        inner = commit.get("commit") if isinstance(commit, dict) else None
+        if not isinstance(inner, dict):
+            continue
+        for role in ("author", "committer"):
+            who = inner.get(role)
+            if not isinstance(who, dict):
+                continue
+            email = who.get("email")
+            if isinstance(email, str) and email.strip() and _login(commit.get(role)) is None:
+                out.add(email.strip())
+    return sorted(out)
+
+
 def head_sha(pr: dict, override: str | None = None) -> str:
     sha = override or ((pr.get("head") or {}).get("sha") if isinstance(pr, dict) else None)
     if not isinstance(sha, str) or not _HEX40.match(sha):
@@ -104,10 +134,16 @@ def authors(pr: dict, commits: list[dict]) -> set[str]:
 
 
 def latest_reviews(reviews: list[dict]) -> dict[str, dict]:
-    """One review per login: the latest by ``submitted_at`` (stable on ties)."""
+    """One review per login: the latest by ``submitted_at`` (stable on ties).
+
+    A review by a GitHub App is skipped, so a bot can never be the approver.
+    """
     latest: dict[str, dict] = {}
     for review in reviews:
-        login = _login(review.get("user"))
+        user = review.get("user")
+        if _is_bot(user):
+            continue
+        login = _login(user)
         if not login:
             continue
         when = review.get("submitted_at") or ""
@@ -164,6 +200,12 @@ def evaluate(
     if who is None:
         raise core.GateError("a verifier is required (--reviewer or --receipt-store)")
 
+    unlinked = unattributed_authors(commits)
+    if unlinked:
+        return core.EXIT_NO_APPROVAL, (
+            f"unattributed change on {sha[:12]}: commit author(s) with no linked "
+            f"GitHub account ({', '.join(unlinked)}); a linked human author is required"
+        )
     if who in authors(pr, commits):
         return core.EXIT_NO_APPROVAL, (
             f"self-approval refused for {sha[:12]}: the verifier {who!r} is an author "

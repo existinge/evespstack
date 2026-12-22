@@ -79,11 +79,41 @@ def artifacts_sha256(repo: str | os.PathLike[str], sha: str) -> str:
     return hashlib.sha256(p.stdout.encode("utf-8")).hexdigest()
 
 
+_SSH_REMOTE = re.compile(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$")
+
+
+def normalize_repo(url: str) -> str:
+    """One canonical repo identity, so two spellings of one repo compare equal.
+
+    The CI checkout writes the origin without ``.git``, a normal clone with it,
+    and an SSH remote uses ``git@host:owner/repo``. All of them become
+    ``https://<lowercase-host>/<path>`` with no trailing ``.git`` or ``/``, so a
+    FAIL recorded under one spelling is visible to a reader using another. A
+    path with no scheme (a local toplevel) is returned unchanged.
+    """
+    s = (url or "").strip().rstrip("/")
+    if not s:
+        return s
+    if s.endswith(".git"):
+        s = s[:-4]
+    m = _SSH_REMOTE.match(s)
+    if m:
+        return f"https://{m.group(1).lower()}/{m.group(2).rstrip('/')}"
+    if "://" in s:
+        rest = s.split("://", 1)[1]
+        host, slash, path = rest.partition("/")
+        if "@" in host:
+            host = host.rsplit("@", 1)[1]
+        host = host.lower()
+        return f"https://{host}/{path}" if slash else f"https://{host}"
+    return s
+
+
 def repo_id(repo: str | os.PathLike[str]) -> str:
     """A stable identity for the repo: its origin URL, else its toplevel path."""
     p = _git(repo, "config", "--get", "remote.origin.url")
     if p.returncode == 0 and p.stdout.strip():
-        return p.stdout.strip()
+        return normalize_repo(p.stdout.strip())
     p = _git(repo, "rev-parse", "--show-toplevel")
     if p.returncode == 0 and p.stdout.strip():
         return p.stdout.strip()
@@ -300,6 +330,12 @@ def proof_reason(repo: str | os.PathLike[str], sha: str, obj: dict) -> str | Non
             validate_citation(cit, i)
         except GateError as exc:
             return f"invalid citation for {sha[:12]}: {exc}"
+    if not any(isinstance(cit, dict) and cit.get("kind") == "file" for cit in proof):
+        return (
+            f"no verifiable proof for {sha[:12]}: a command citation's output is "
+            f"attested, not checked, so a PASS must also cite at least one file + line"
+        )
+    for cit in proof:
         reason = _citation_reason(repo, sha, cit)
         if reason is not None:
             return reason
@@ -348,12 +384,17 @@ def load_receipts(store: str | os.PathLike[str]) -> list[tuple[Path, dict]]:
     return out
 
 
-def _existing_fail(store: Path, repo: str, commit: str) -> Path | None:
-    """The first FAIL receipt already recorded for this exact (repo, commit).
+def _existing_fail(store: Path, repo: str, commit: str, tree: str | None = None) -> Path | None:
+    """The first FAIL receipt already recorded for this (repo, commit), or, when
+    *tree* is given, for the same content at another commit.
 
     Fail-closed: a file named ``<commit>.fail*.json`` counts even if it does not
-    parse, so an unreadable terminal FAIL still cannot be cleared by a PASS.
+    parse, so an unreadable terminal FAIL still cannot be cleared by a PASS. The
+    repo is compared in normal form, so a FAIL recorded from a clone (``.git``)
+    blocks a reader using the CI address. A FAIL is keyed to the tree as well as
+    the SHA, so an empty commit with the same tree opens no fresh PASS slot.
     """
+    rid = normalize_repo(repo)
     for path in sorted(store.glob("*.json")):
         if path.name.startswith(f"{commit}.fail"):
             return path
@@ -361,12 +402,11 @@ def _existing_fail(store: Path, repo: str, commit: str) -> Path | None:
             obj = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError, UnicodeDecodeError):
             continue
-        if (
-            isinstance(obj, dict)
-            and obj.get("repo") == repo
-            and obj.get("commit") == commit
-            and obj.get("verdict") == FAIL_VERDICT
-        ):
+        if not isinstance(obj, dict) or obj.get("verdict") != FAIL_VERDICT:
+            continue
+        if normalize_repo(obj.get("repo", "")) != rid:
+            continue
+        if obj.get("commit") == commit or (tree is not None and obj.get("artifacts_sha256") == tree):
             return path
     return None
 
@@ -384,10 +424,11 @@ def _unique_path(store: Path, name: str) -> Path:
 def write_receipt(store: str | os.PathLike[str], receipt: dict) -> Path:
     """Store *receipt* without ever erasing a FAIL for the same (repo, commit).
 
-    A FAIL is terminal for its exact commit: it is written to its own immutable
-    file (``<commit>.fail.json``), never the PASS slot, so a later PASS cannot
-    overwrite it, and recording a PASS for a commit that already carries a FAIL
-    is refused. A fixed change is a new commit, which has its own SHA.
+    A FAIL is terminal for its exact commit and for its content: it is written
+    to its own immutable file (``<commit>.fail.json``), never the PASS slot, so
+    a later PASS cannot overwrite it, and recording a PASS for a commit that
+    already carries a FAIL, or for an empty commit with the same tree, is
+    refused. A fixed change is a new commit with new content.
     """
     store = Path(store)
     store.mkdir(parents=True, exist_ok=True)
@@ -397,7 +438,7 @@ def write_receipt(store: str | os.PathLike[str], receipt: dict) -> Path:
         with open(path, "x", encoding="utf-8") as fh:
             fh.write(json.dumps(receipt, indent=2) + "\n")
         return path
-    prior = _existing_fail(store, receipt["repo"], commit)
+    prior = _existing_fail(store, receipt["repo"], commit, receipt["artifacts_sha256"])
     if prior is not None:
         raise GateError(
             f"a FAIL for {commit[:12]} is already recorded in {prior.name} and is "
@@ -434,12 +475,15 @@ def evaluate(
         if "_invalid" in obj:
             return EXIT_ERROR, f"unreadable receipt {path.name}: {obj['_invalid']}"
 
-    pairs = [(path, obj) for path, obj in receipts if obj.get("repo") == rid]
+    pairs = [(path, obj) for path, obj in receipts
+             if normalize_repo(obj.get("repo", "")) == rid]
     exact = [(path, obj) for path, obj in pairs if obj["commit"] == sha]
 
     # 1. A FAIL for this exact revision always refuses, even if a PASS also
     #    matches. This is order-independent, so no file can shadow it.
-    fails = [(p, o) for p, o in exact if o["verdict"] == FAIL_VERDICT]
+    fails = [(p, o) for p, o in pairs
+             if o["verdict"] == FAIL_VERDICT
+             and (o["commit"] == sha or o.get("artifacts_sha256") == actual)]
     if fails:
         return EXIT_FAIL, f"FAIL verdict for {sha[:12]} by {fails[0][1].get('verifier', '?')}"
 
