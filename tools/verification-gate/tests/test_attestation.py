@@ -44,11 +44,10 @@ class EvidenceBindingTests(unittest.TestCase):
         _git(self.repo, "commit", "-q", "-m", "one")
         self.head = _head(self.repo)
         self.out = root / "formal-out"
-        (self.out / "out-lean").mkdir(parents=True)
-        (self.out / "out-honest").mkdir()
-        (self.out / "out-lean" / "report.md").write_text("Clean. Closed proof resting on no axioms\n")
-        (self.out / "out-lean" / "facts.json").write_text('{"theorem":"Gate.reachable_safe"}\n')
-        (self.out / "out-honest" / "tlc.out").write_text("TLC honest model: 0 violations\n")
+        for rel in evidence.REQUIRED_ARTIFACTS:
+            path = self.out / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"{rel} contents\n")
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -73,13 +72,25 @@ class EvidenceBindingTests(unittest.TestCase):
         self.assertIsNone(evidence.verify_artifacts(st, self.out))
 
     def test_all_runner_artifacts_are_recorded(self) -> None:
-        (self.out / "out-broken").mkdir()
-        (self.out / "out-broken" / "tlc.out").write_text("broken model caught\n")
         st = self._statement()
         artifacts = st["predicate"]["artifacts"]
         for rel in evidence.REQUIRED_ARTIFACTS:
             self.assertIn(rel, artifacts)
-        self.assertIn("out-broken/tlc.out", artifacts)
+
+    def test_omitting_one_caught_broken_model_is_refused(self) -> None:
+        (self.out / "out-broken_sha" / "tlc.out").unlink()
+        with self.assertRaises(core.GateError):
+            self._statement()
+
+    def test_a_statement_missing_one_broken_model_is_refused(self) -> None:
+        st = self._statement()
+        del st["predicate"]["artifacts"]["out-broken_sha/tlc.out"]
+        self.assertIn("missing a hashed", evidence.verify_statement(st, self.repo, self.head))
+
+    def test_an_artifact_entry_with_a_bad_digest_is_refused(self) -> None:
+        st = self._statement()
+        st["predicate"]["artifacts"]["out-lean/extra.mmd"] = {"sha256": "not-a-hash", "bytes": 0}
+        self.assertIn("no valid sha256", evidence.verify_statement(st, self.repo, self.head))
 
     def test_scanning_one_subdirectory_drops_an_artifact_and_is_refused(self) -> None:
         with self.assertRaises(core.GateError):

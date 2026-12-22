@@ -96,31 +96,41 @@ jobs:
             --store "$GITHUB_WORKSPACE/head/.verification-receipts"
 
       - name: Download the signed evidence statement
-        if: steps.evidence_base.outputs.present == 'true'
+        if: steps.evidence_base.outputs.present == 'true' && needs.attest.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: verdict-evidence
           path: evidence
 
       - name: Download the formal artifacts the statement binds
-        if: steps.evidence_base.outputs.present == 'true'
+        if: steps.evidence_base.outputs.present == 'true' && needs.attest.result == 'success'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: verdict-artifacts
           path: evidence-artifacts
 
       - name: Require the machine-checked Lean proof for this exact commit
-        if: steps.evidence_base.outputs.present == 'true'
+        if: steps.evidence_base.outputs.present == 'true' && needs.attest.result == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
-          gh attestation verify evidence/evidence.json --repo "${{ github.repository }}"
+          gh attestation verify evidence/evidence.json --repo "${{ github.repository }}" \
+            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml \
+            --predicate-type https://openbot.dev/verification-evidence/v1
           python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/evidence.py" verify \
             --statement evidence/evidence.json \
             --repo "$GITHUB_WORKSPACE/head" \
             --head "$HEAD_SHA" \
+            --runner-sha "$BASE_SHA" \
             --out-root evidence-artifacts
+
+      - name: Fail when the attestation did not succeed
+        if: steps.evidence_base.outputs.present == 'true' && needs.attest.result != 'success'
+        run: |
+          echo "attest did not succeed (${{ needs.attest.result }}); refusing to pass without machine proof" >&2
+          exit 1
 
       # The check ladder's mapped feature runs. Like the formal job, this runs
       # the repository's own code on the runner, so it gets no secrets and no
@@ -277,4 +287,7 @@ jobs:
       - name: Verify the attestation exists
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh attestation verify evidence/evidence.json --repo "${{ github.repository }}"
+        run: |
+          gh attestation verify evidence/evidence.json --repo "${{ github.repository }}" \
+            --signer-workflow existinge/evespstack/.github/workflows/verify-gate.yml \
+            --predicate-type https://openbot.dev/verification-evidence/v1
