@@ -368,6 +368,13 @@ def validate_receipt(obj: object) -> dict:
     return obj
 
 
+def receipt_digest(receipt: dict) -> str:
+    """SHA-256 of the receipt's canonical JSON. Any changed value, such as a
+    renamed verifier, changes it; indentation and key order do not."""
+    text = json.dumps(receipt, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(text.encode("ascii")).hexdigest()
+
+
 def load_receipts(store: str | os.PathLike[str]) -> list[tuple[Path, dict]]:
     """Load all receipts in *store*. Unparseable ones are returned with
     ``{"_invalid": <reason>}`` so a bad file is visible, not silently skipped."""
