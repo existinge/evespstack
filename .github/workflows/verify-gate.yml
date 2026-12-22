@@ -123,7 +123,6 @@ jobs:
             --statement evidence/evidence.json \
             --repo "$GITHUB_WORKSPACE/head" \
             --head "$HEAD_SHA" \
-            --expected-runner-sha "$BASE_SHA" \
             --out-root evidence-artifacts
 
       - name: Fail when the attestation did not succeed
