@@ -1,0 +1,19 @@
+﻿{
+    "schema":  "verification-gate/receipt@2",
+    "repo":  "https://github.com/existinge/evespstack",
+    "commit":  "212c6c33303dde1e6a15abc7a25bad7725baa34a",
+    "verifier":  "existinge",
+    "method":  "Docs-only diff review",
+    "timestamp":  "2026-12-22T19:07:09Z",
+    "verdict":  "PASS",
+    "artifacts_sha256":  "52151946a8290d792773d4a560a3f28892d3f4414c2ea89d74beca7677f7ae00",
+    "proof":  [
+                  {
+                      "kind":  "file",
+                      "file":  "skills/eve-workforce-kernel/SKILL.md",
+                      "line":  35,
+                      "sha256":  "17eebbf1fa52a4e401c9c5a11ca037a6977101e7c791f0949b552d7fefab475a"
+                  }
+              ],
+    "notes":  "Docs-only. Low: the kernel_events table row at line 15 still lists the dropped log; consider removing it for consistency. Not a blocker."
+}
