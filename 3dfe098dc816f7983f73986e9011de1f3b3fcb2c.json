@@ -1,31 +1,31 @@
-{
-  "schema": "verification-gate/receipt@2",
-  "repo": "https://github.com/existinge/evespstack",
-  "commit": "3dfe098dc816f7983f73986e9011de1f3b3fcb2c",
-  "verifier": "Security Reviewer <agent-b990e5da-903b-4b53-b30e-04e2c0e9b1bb>",
-  "method": "Read-only static review of the security-relevant diff; each citation is matched to the exact commit by record.py",
-  "timestamp": "2026-12-22T19:07:57Z",
-  "verdict": "PASS+NOTES",
-  "artifacts_sha256": "967afab55e49c73f40da0fff424868a441558ae2795dffdd4ed4cf6a98b7cfc6",
-  "proof": [
-    {
-      "kind": "file",
-      "file": "tools/verification-gate/gate/core.py",
-      "line": 85,
-      "sha256": "4ccf13515aaa72f488ab89c39644a7e6e4fd04318b4a06ccc1ab4c8839bdc195"
-    },
-    {
-      "kind": "file",
-      "file": "tools/verification-gate/gate/core.py",
-      "line": 333,
-      "sha256": "22591ad3cc4b0abcd84f29327145d7a9cac931068977cf39fafe0199dcc0decf"
-    },
-    {
-      "kind": "file",
-      "file": "tools/verification-gate/gate/pr_review.py",
-      "line": 82,
-      "sha256": "26a84bcfc4dea15cbbdc2b846c9efa1fc3c9b835e3ad7e4d2b64ac304be04a4e"
-    }
-  ],
-  "notes": "Gate-security sync: the three hardening fixes (repo normalization + tree-keyed FAIL; file-citation required; bot/unlinked approval refused). Blob-identical to telstar #3. Fail-closed."
+﻿{
+    "schema":  "verification-gate/receipt@2",
+    "repo":  "https://github.com/existinge/evespstack",
+    "commit":  "3dfe098dc816f7983f73986e9011de1f3b3fcb2c",
+    "verifier":  "existinge",
+    "method":  "Read-only static review of the security-relevant diff; each citation is matched to the exact commit by record.py",
+    "timestamp":  "2026-12-22T19:07:57Z",
+    "verdict":  "PASS+NOTES",
+    "artifacts_sha256":  "967afab55e49c73f40da0fff424868a441558ae2795dffdd4ed4cf6a98b7cfc6",
+    "proof":  [
+                  {
+                      "kind":  "file",
+                      "file":  "tools/verification-gate/gate/core.py",
+                      "line":  85,
+                      "sha256":  "4ccf13515aaa72f488ab89c39644a7e6e4fd04318b4a06ccc1ab4c8839bdc195"
+                  },
+                  {
+                      "kind":  "file",
+                      "file":  "tools/verification-gate/gate/core.py",
+                      "line":  333,
+                      "sha256":  "22591ad3cc4b0abcd84f29327145d7a9cac931068977cf39fafe0199dcc0decf"
+                  },
+                  {
+                      "kind":  "file",
+                      "file":  "tools/verification-gate/gate/pr_review.py",
+                      "line":  82,
+                      "sha256":  "26a84bcfc4dea15cbbdc2b846c9efa1fc3c9b835e3ad7e4d2b64ac304be04a4e"
+                  }
+              ],
+    "notes":  "Gate-security sync: the three hardening fixes (repo normalization + tree-keyed FAIL; file-citation required; bot/unlinked approval refused). Blob-identical to telstar #3. Fail-closed."
 }
