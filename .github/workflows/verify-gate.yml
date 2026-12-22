@@ -31,6 +31,9 @@ on:
 
 permissions:
   contents: read
+  # Read the PR's reviews and commits with this job's token: the reviewer login
+  # is then an identity GitHub authenticated, not a name typed by a contributor.
+  pull-requests: read
 
 jobs:
   verdict-receipt:
@@ -80,6 +83,44 @@ jobs:
             --repo "$GITHUB_WORKSPACE/head" \
             --commit "$HEAD_SHA" \
             --store "$GITHUB_WORKSPACE/head/.verification-receipts"
+
+      # One authenticated non-author approval is required by the TRUSTED base
+      # copy of pr_review.py. An author's own approval never counts (exit 6), an
+      # approval of an older revision is stale, and the receipt's verifier must
+      # be that approver's login, so the receipt and the approval cannot be
+      # swapped for one another.
+      - name: Require one authenticated non-author approval on the exact head
+        if: steps.gate_base.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews" > "$RUNNER_TEMP/reviews.json"
+          gh api --paginate --slurp "repos/$REPO/pulls/$PR/commits" > "$RUNNER_TEMP/commits.json"
+          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/pr_review.py" \
+            --pr "$GITHUB_EVENT_PATH" \
+            --reviews "$RUNNER_TEMP/reviews.json" \
+            --commits "$RUNNER_TEMP/commits.json" \
+            --receipt-store "$GITHUB_WORKSPACE/head/.verification-receipts"
+
+      # The check ladder's mapped feature runs. Like the formal job, this runs
+      # the repository's own code on the runner, so it gets no secrets and no
+      # write permission. A missing manifest is reported, not treated as a pass.
+      - name: Run mapped checks on the parent and the head (when mapped)
+        if: steps.gate_base.outputs.present == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/head/.verification/checks.json" ]; then
+            echo "No .verification/checks.json in this repo: no mapped checks to run (prose only)."
+            exit 0
+          fi
+          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/ladder.py" \
+            --repo "$GITHUB_WORKSPACE/head" \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA"
 
       - name: Bootstrap (the gate is not in the base revision yet)
         if: steps.gate_base.outputs.present != 'true'

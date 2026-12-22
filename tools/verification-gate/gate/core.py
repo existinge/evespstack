@@ -34,6 +34,8 @@ EXIT_FAIL = 2        # a receipt exists but its verdict is FAIL
 EXIT_STALE = 3       # a receipt exists for a different revision (or the artifact hash drifted)
 EXIT_ERROR = 4       # usage / git / receipt-parse error (including a malformed receipt)
 EXIT_NO_PROOF = 5    # a matching PASS receipt carries no cited proof, or a citation does not match the revision
+EXIT_NO_APPROVAL = 6 # the pull request has no authenticated non-author approval on its head
+EXIT_CHECK_FAILED = 7 # a mapped check failed on the parent or on the head (gate/ladder.py)
 
 REQUIRED_FIELDS = (
     "schema",
@@ -346,10 +348,63 @@ def load_receipts(store: str | os.PathLike[str]) -> list[tuple[Path, dict]]:
     return out
 
 
+def _existing_fail(store: Path, repo: str, commit: str) -> Path | None:
+    """The first FAIL receipt already recorded for this exact (repo, commit).
+
+    Fail-closed: a file named ``<commit>.fail*.json`` counts even if it does not
+    parse, so an unreadable terminal FAIL still cannot be cleared by a PASS.
+    """
+    for path in sorted(store.glob("*.json")):
+        if path.name.startswith(f"{commit}.fail"):
+            return path
+        try:
+            obj = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("repo") == repo
+            and obj.get("commit") == commit
+            and obj.get("verdict") == FAIL_VERDICT
+        ):
+            return path
+    return None
+
+
+def _unique_path(store: Path, name: str) -> Path:
+    """A path for a new receipt file that never overwrites an existing one."""
+    path = store / name
+    n = 1
+    while path.exists():
+        path = store / f"{name[:-5]}-{n}.json"
+        n += 1
+    return path
+
+
 def write_receipt(store: str | os.PathLike[str], receipt: dict) -> Path:
+    """Store *receipt* without ever erasing a FAIL for the same (repo, commit).
+
+    A FAIL is terminal for its exact commit: it is written to its own immutable
+    file (``<commit>.fail.json``), never the PASS slot, so a later PASS cannot
+    overwrite it, and recording a PASS for a commit that already carries a FAIL
+    is refused. A fixed change is a new commit, which has its own SHA.
+    """
     store = Path(store)
     store.mkdir(parents=True, exist_ok=True)
-    path = store / f"{receipt['commit']}.json"
+    commit = receipt["commit"]
+    if receipt["verdict"] == FAIL_VERDICT:
+        path = _unique_path(store, f"{commit}.fail.json")
+        with open(path, "x", encoding="utf-8") as fh:
+            fh.write(json.dumps(receipt, indent=2) + "\n")
+        return path
+    prior = _existing_fail(store, receipt["repo"], commit)
+    if prior is not None:
+        raise GateError(
+            f"a FAIL for {commit[:12]} is already recorded in {prior.name} and is "
+            f"irreversible for that exact commit, so this {receipt['verdict']} "
+            f"cannot clear it. Fix the code and verify the new commit."
+        )
+    path = store / f"{commit}.json"
     path.write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
     return path
 
