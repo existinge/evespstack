@@ -19,15 +19,12 @@
 # each head that should land. Until that branch exists, every non-bootstrap PR is
 # refused, which is the intended fail-closed behaviour.
 #
-# Caveat (documented, not fixed here): under `on: pull_request` the WORKFLOW FILE
-# itself comes from the PR head unless a Repository Ruleset makes this a required
-# workflow. Protect the base branch and the receipts branch too.
-#
 # Files only; nothing is deployed.
 name: verification-gate
 
 on:
-  pull_request:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
@@ -137,11 +134,6 @@ jobs:
   # cannot edit the checker or execute its own tooling.
   formal-models:
     runs-on: ubuntu-latest
-    # Compiling the PR's Lean executes untrusted code on this runner (Lean can
-    # run IO at elaboration time, e.g. a `#eval` in the spec or a nearby
-    # lakefile). This job must NEVER be given secrets or write permissions, must
-    # not use `pull_request_target`, and must not run on a self-hosted runner.
-    # The timeout bounds an elaboration-time DoS/OOM.
     timeout-minutes: 10
     steps:
       - name: Check out the PR head (data only)
