@@ -154,7 +154,7 @@ def latest_reviews(reviews: list[dict]) -> dict[str, dict]:
         if _is_bot(user):
             continue
         login = _login(user)
-        if not login:
+        if not login or login.endswith("[bot]"):
             continue
         when = review.get("submitted_at") or ""
         if login not in latest or when >= (latest[login].get("submitted_at") or ""):
@@ -223,8 +223,14 @@ def attestation_reason(app: str, receipt: dict, sha: str, reviews: list[dict]) -
     return None
 
 
-def latest_pass(store: str | Path, head: str) -> dict:
-    """The latest PASS receipt for *head* in *store*, with its verifier."""
+def latest_pass(store: str | Path, head: str, repo: str | Path | None = None) -> dict:
+    """The latest PASS receipt for *head* in *store*, with its verifier.
+
+    With *repo*, the receipt's ``artifacts_sha256`` must equal the head tree's
+    hash, so a receipt that names the head commit but a different tree is refused
+    even when this program is run without check.py (the tree binding lives here
+    too, not only in check.py).
+    """
     receipts = core.load_receipts(store)
     passes = [
         (path, obj) for path, obj in receipts
@@ -236,12 +242,20 @@ def latest_pass(store: str | Path, head: str) -> dict:
         raise core.GateError(f"unreadable receipt {invalid[0][0].name}: {invalid[0][1]['_invalid']}")
     if not passes:
         raise core.GateError(f"no PASS receipt for {head[:12]} in {store}")
-    return max(passes, key=lambda po: (po[1].get("timestamp") or "", po[0].name))[1]
+    latest = max(passes, key=lambda po: (po[1].get("timestamp") or "", po[0].name))[1]
+    if repo is not None:
+        tree = core.artifacts_sha256(repo, head)
+        if latest["artifacts_sha256"] != tree:
+            raise core.GateError(
+                f"the PASS receipt for {head[:12]} names tree "
+                f"{latest['artifacts_sha256'][:12]}, not the head tree {tree[:12]}"
+            )
+    return latest
 
 
-def receipt_verifier(store: str | Path, head: str) -> str:
+def receipt_verifier(store: str | Path, head: str, repo: str | Path | None = None) -> str:
     """The verifier of the latest PASS receipt for *head* in *store*."""
-    return latest_pass(store, head)["verifier"].strip()
+    return latest_pass(store, head, repo)["verifier"].strip()
 
 
 def _evaluate_two_facts(app: str, receipt: dict | None, sha: str, eligible: set[str],
@@ -336,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="receipt directory; the PASS receipt for the head names the verifier")
     parser.add_argument("--reviewer", default=None, help="verifier login (overrides --receipt-store)")
     parser.add_argument("--head-sha", default=None, help="head SHA override")
+    parser.add_argument("--repo", default=None, help="checkout of the head, so the receipt's tree hash is re-checked")
     args = parser.parse_args(argv)
 
     try:
@@ -350,12 +365,12 @@ def main(argv: list[str] | None = None) -> int:
         if app is not None:
             if not args.receipt_store:
                 raise core.GateError("--receipt-store is required with an evidence App")
-            receipt = latest_pass(args.receipt_store, head_sha(pr, args.head_sha))
+            receipt = latest_pass(args.receipt_store, head_sha(pr, args.head_sha), args.repo)
             reviewer = receipt["verifier"]
         elif reviewer is None:
             if not args.receipt_store:
                 raise core.GateError("pass --reviewer or --receipt-store to bind the verifier")
-            reviewer = receipt_verifier(args.receipt_store, head_sha(pr, args.head_sha))
+            reviewer = receipt_verifier(args.receipt_store, head_sha(pr, args.head_sha), args.repo)
         code, reason = evaluate(pr, reviews, commits, reviewer, args.head_sha, app, receipt)
     except core.GateError as exc:
         print(f"pr-review: ERROR: {exc}", file=sys.stderr)
