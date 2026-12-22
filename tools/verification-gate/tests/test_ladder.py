@@ -56,10 +56,11 @@ class LadderTests(unittest.TestCase):
             encoding="utf-8",
         )
 
-    def run_ladder(self) -> subprocess.CompletedProcess[str]:
+    def run_ladder(self, *extra: str, base: str | None = None,
+                   head: str | None = None) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [sys.executable, str(LADDER), "--repo", str(self.repo),
-             "--base", self.base, "--head", self.head],
+             "--base", base or self.base, "--head", head or self.head, *extra],
             capture_output=True, text=True,
         )
 
@@ -133,6 +134,56 @@ class LadderTests(unittest.TestCase):
         self.assertEqual(self.run_ladder().returncode, core.EXIT_OK)
         listing = git(self.repo, "worktree", "list")
         self.assertEqual(len(listing.splitlines()), 1, listing)
+
+    def test_missing_map_on_a_code_diff_fails_closed(self) -> None:
+        r = self.run_ladder("--require-map-for-code")
+        self.assertEqual(r.returncode, core.EXIT_ERROR, r.stderr)
+        self.assertIn("changes code", r.stderr)
+        self.assertIn("app.txt", r.stderr)
+
+    def test_missing_map_on_a_prose_only_diff_passes(self) -> None:
+        (self.repo / "notes.md").write_text("prose\n")
+        git(self.repo, "add", ".")
+        git(self.repo, "commit", "-q", "-m", "prose")
+        prose_head = git(self.repo, "rev-parse", "HEAD")
+        r = self.run_ladder("--require-map-for-code", base=self.head, head=prose_head)
+        self.assertEqual(r.returncode, core.EXIT_OK, r.stderr)
+        self.assertIn("prose/docs only", r.stdout)
+
+    def test_red_to_green_passes_when_parent_fails_and_head_passes(self) -> None:
+        script = ("import pathlib,sys; "
+                  "sys.exit(0 if pathlib.Path('app.txt').read_text().strip() == 'head' else 1)")
+        self.write_manifest([self.check([sys.executable, "-c", script],
+                                        compare="red_to_green")])
+        r = self.run_ladder()
+        self.assertEqual(r.returncode, core.EXIT_OK, r.stderr)
+        self.assertIn("red_to_green", r.stdout)
+        self.assertIn("base exit 1, head exit 0", r.stdout)
+
+    def test_red_to_green_fails_when_the_parent_also_passes(self) -> None:
+        self.write_manifest([self.check([sys.executable, "-c", "print('ok')"],
+                                        compare="red_to_green")])
+        r = self.run_ladder()
+        self.assertEqual(r.returncode, core.EXIT_CHECK_FAILED, r.stderr)
+        self.assertIn("base exit 0", r.stderr)
+
+    def test_red_to_green_fails_when_the_head_fails(self) -> None:
+        self.write_manifest([self.check([sys.executable, "-c", "import sys; sys.exit(1)"],
+                                        compare="red_to_green")])
+        r = self.run_ladder()
+        self.assertEqual(r.returncode, core.EXIT_CHECK_FAILED, r.stderr)
+        self.assertIn("head exit 1", r.stderr)
+
+    def test_red_to_green_keeps_the_other_checks_mandatory(self) -> None:
+        repro = ("import pathlib,sys; "
+                 "sys.exit(0 if pathlib.Path('app.txt').read_text().strip() == 'head' else 1)")
+        self.write_manifest([
+            self.check([sys.executable, "-c", repro], compare="red_to_green"),
+            self.check([sys.executable, "-c", "import sys; sys.exit(1)"], id="other"),
+        ])
+        r = self.run_ladder()
+        self.assertEqual(r.returncode, core.EXIT_CHECK_FAILED, r.stderr)
+        self.assertIn("FAIL other", r.stderr)
 
 
 if __name__ == "__main__":
