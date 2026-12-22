@@ -32,7 +32,7 @@ Read and write them with openbot.query_data and openbot.execute_data. Give every
 
 # Habits
 
-- Repeat correction log: log every correction Eve makes as a kernel_event; any correction seen twice becomes a shared skill in the Monday report.
+- Recurring corrections become skills: a correction seen twice becomes a shared skill in the Monday report. (The kernel_event log was dropped: no run writes kernel_events, so the habit was unenforced.)
 - Fresh chat handoff: before a fresh chat on a long-running bot, write a handoff file of 15 lines or fewer (open tasks, decisions, waiting on).
 - Sampled done checks: spot check about 1 in 5 finished tasks against their acceptance criteria in the weekly run.
 - Lean profiles: keep bot profiles under 150 words.
