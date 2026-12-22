@@ -31,10 +31,12 @@ tools/verification-gate/
     check.py     CLI: the gate (exit 0 only on a matching PASS receipt)
     record.py    CLI: record a verdict for a commit
     pr_review.py CLI: require one authenticated non-author approval on a PR head
+    publish_evidence.py CLI: attest an agent's receipt on a PR, as the evidence App
     ladder.py    CLI: run mapped checks on the parent and the head
   hooks/pre-push        example local hook: block an unverified push
   .github/workflows/verify-gate.yml   example PR check on the head SHA
   examples/receipt.example.json
+  evidence-app.json     the App allowed to attest agent evidence (its ids, no secret)
   tests/test_gate.py    tests on a real local git repo (unittest)
   formal/               the gate's rule, checked live with TLC and Lean 4
   Pilot5-verification-gate-2026-12-22.md   report
@@ -122,11 +124,36 @@ excluded). An approval of an older `commit_id` is stale, and a later
 `CHANGES_REQUESTED`/`DISMISSED` supersedes an earlier approval. The reviews and
 commits are read from the authenticated GitHub API with the workflow's read-only
 token, so a `login` is the identity GitHub authenticated; the PASS receipt's
-`verifier` must be that approver's login. A self-approval is reported and
+`verifier` must be that approver's login when the repo has no evidence App (see
+below for one that does). A self-approval is reported and
 refused (exit `6`), never silently ignored. This guards recorded and synthetic
 approvals; GitHub itself already blocks a user from approving their own PR, so
 that block alone is not the evidence. GitHub's own reviews are data: they cannot
 substitute for the receipt, and the receipt cannot substitute for the approval.
+
+### Agent evidence and human approval are two facts
+
+An agent signs a receipt as `Role <agent-id>`; a person approves under a GitHub
+login. The two can never match, so when `evidence-app.json` exists the gate asks
+for each one separately, and refuses with exit `6` if either is missing:
+
+1. **Evidence:** the receipt names the agent, and the App in `evidence-app.json`
+   has posted a COMMENT review on the exact head with the receipt's SHA-256.
+   Changing any value afterwards, such as the verifier, breaks the match.
+2. **Approval:** a person who is not an author approved that exact head.
+
+Never rename a receipt's verifier to the approver: that is refused. The App
+only comments, and an approval by any App never counts.
+
+```sh
+uv run --no-project --with "pyjwt[crypto]" python gate/publish_evidence.py \
+  --repo . --store <receipts dir> --pr <number> --key <private-key.pem> --dry-run   # drop --dry-run to post
+```
+
+Post the evidence and approve first, then re-run the check: it does not start by
+itself on a review. Whoever holds the App key can attest, and an approval made
+with a person's saved token looks the same as their own, so keep both away from
+the agents that write the code.
 
 ### Mapped checks on parent and head
 

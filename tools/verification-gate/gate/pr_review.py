@@ -19,8 +19,12 @@ Rules, fail closed:
     as such instead of being silently ignored; a change whose commit author has
     no linked GitHub account is refused, because an unlinked author cannot be
     excluded and so the approval is not demonstrably independent;
-  * the PASS receipt's ``verifier`` must be one of the eligible non-author
-    approvers, so the receipt is bound to the independent approval;
+  * with no evidence App configured, the PASS receipt's ``verifier`` must be one
+    of the eligible non-author approvers;
+  * with an evidence App configured (``evidence-app.json`` beside ``gate/``), the
+    receipt must name the AGENT that produced it, and that App must have attested
+    those exact receipt contents in a COMMENT review on the exact head. The
+    attestation is evidence only: the human approval is still required as well;
   * at least one eligible approver is required.
 
 Exit:
@@ -47,6 +51,12 @@ from gate import core  # noqa: E402
 
 PASS_VERDICTS = ("PASS", "PASS+NOTES")
 _HEX40 = re.compile(r"^[0-9a-f]{40}$")
+EVIDENCE_CONFIG = Path(__file__).resolve().parent.parent / "evidence-app.json"
+_AGENT = re.compile(r"^[^<>\r\n]+ <agent-[0-9a-f-]{8,}>$")
+_MARKER = re.compile(
+    r"^verification-evidence: v1 commit=([0-9a-f]{40}) "
+    r"verdict=(PASS|PASS\+NOTES|FAIL) receipt-sha256=([0-9a-f]{64})$"
+)
 
 
 def _read_json(path: str) -> object:
@@ -144,7 +154,7 @@ def latest_reviews(reviews: list[dict]) -> dict[str, dict]:
         if _is_bot(user):
             continue
         login = _login(user)
-        if not login:
+        if not login or login.endswith("[bot]"):
             continue
         when = review.get("submitted_at") or ""
         if login not in latest or when >= (latest[login].get("submitted_at") or ""):
@@ -165,8 +175,62 @@ def approvals_on_head(pr: dict, reviews: list[dict], commits: list[dict],
     return head, approved - excluded, approved & excluded
 
 
-def receipt_verifier(store: str | Path, head: str) -> str:
-    """The verifier of the latest PASS receipt for *head* in *store*."""
+def evidence_app(path: Path = EVIDENCE_CONFIG) -> str | None:
+    """The App login allowed to attest agent evidence; None when not configured."""
+    if not path.exists():
+        return None
+    cfg = _read_json(str(path))
+    login = cfg.get("login") if isinstance(cfg, dict) else None
+    if not isinstance(login, str) or not login.endswith("[bot]"):
+        raise core.GateError(f"{path.name} must name an App login ending in [bot]")
+    return login.lower()
+
+
+def is_agent(name: str) -> bool:
+    """True for ``Role <agent-id>``. A GitHub login cannot hold a space or ``<``,
+    so an agent name is never mistaken for a login."""
+    return bool(_AGENT.match(name))
+
+
+def evidence_marker(receipt: dict) -> str:
+    """The one line an attestation must contain for *receipt*."""
+    return (f"verification-evidence: v1 commit={receipt['commit']} "
+            f"verdict={receipt['verdict']} receipt-sha256={core.receipt_digest(receipt)}")
+
+
+def attestation_reason(app: str, receipt: dict, sha: str, reviews: list[dict]) -> str | None:
+    """None when *app* attested exactly *receipt* on *sha*, else the reason."""
+    rows: list[tuple[str, int, str, list[str]]] = []
+    for index, review in enumerate(reviews):
+        user = review.get("user")
+        if not _is_bot(user) or _login(user) != app or review.get("commit_id") != sha:
+            continue
+        markers = [line.strip() for line in str(review.get("body") or "").splitlines()
+                   if line.startswith("verification-evidence:")]
+        state = str(review.get("state"))
+        if markers or state == "CHANGES_REQUESTED":
+            rows.append((review.get("submitted_at") or "", index, state, markers))
+    if not rows:
+        return f"no evidence attestation by {app} on {sha[:12]}"
+    _when, _index, state, markers = max(rows)
+    if state != "COMMENTED":
+        return f"the latest {app} review on {sha[:12]} is {state}, not a COMMENTED attestation"
+    if len(markers) != 1 or not _MARKER.match(markers[0]):
+        return f"the latest {app} attestation on {sha[:12]} is malformed"
+    if markers[0] != evidence_marker(receipt):
+        return (f"the receipt for {sha[:12]} is not the one {app} attested; "
+                f"it was changed after the attestation, or never attested")
+    return None
+
+
+def latest_pass(store: str | Path, head: str, repo: str | Path | None = None) -> dict:
+    """The latest PASS receipt for *head* in *store*, with its verifier.
+
+    With *repo*, the receipt's ``artifacts_sha256`` must equal the head tree's
+    hash, so a receipt that names the head commit but a different tree is refused
+    even when this program is run without check.py (the tree binding lives here
+    too, not only in check.py).
+    """
     receipts = core.load_receipts(store)
     passes = [
         (path, obj) for path, obj in receipts
@@ -178,11 +242,47 @@ def receipt_verifier(store: str | Path, head: str) -> str:
         raise core.GateError(f"unreadable receipt {invalid[0][0].name}: {invalid[0][1]['_invalid']}")
     if not passes:
         raise core.GateError(f"no PASS receipt for {head[:12]} in {store}")
-    _path, latest = max(passes, key=lambda po: (po[1].get("timestamp") or "", po[0].name))
-    verifier = latest.get("verifier")
-    if not isinstance(verifier, str) or not verifier.strip():
-        raise core.GateError(f"receipt for {head[:12]} has no verifier")
-    return verifier.strip()
+    latest = max(passes, key=lambda po: (po[1].get("timestamp") or "", po[0].name))[1]
+    if repo is not None:
+        tree = core.artifacts_sha256(repo, head)
+        if latest["artifacts_sha256"] != tree:
+            raise core.GateError(
+                f"the PASS receipt for {head[:12]} names tree "
+                f"{latest['artifacts_sha256'][:12]}, not the head tree {tree[:12]}"
+            )
+    return latest
+
+
+def receipt_verifier(store: str | Path, head: str, repo: str | Path | None = None) -> str:
+    """The verifier of the latest PASS receipt for *head* in *store*."""
+    return latest_pass(store, head, repo)["verifier"].strip()
+
+
+def _evaluate_two_facts(app: str, receipt: dict | None, sha: str, eligible: set[str],
+                        excluded: set[str], reviews: list[dict]) -> tuple[int, str]:
+    """Agent evidence attested by *app*, and a separate human approval."""
+    if receipt is None or receipt.get("commit") != sha:
+        raise core.GateError("the receipt for the exact head is required with an evidence App")
+    who = receipt["verifier"].strip()
+    if not is_agent(who):
+        return core.EXIT_NO_APPROVAL, (
+            f"the receipt for {sha[:12]} names {who!r}; it must name the agent that produced "
+            f"the evidence ('Role <agent-id>'), because a human approves on GitHub instead"
+        )
+    if app in excluded:
+        return core.EXIT_NO_APPROVAL, f"{app} is an author of {sha[:12]} and cannot attest it"
+    reason = attestation_reason(app, receipt, sha, reviews)
+    if reason is not None:
+        return core.EXIT_NO_APPROVAL, reason
+    if not eligible:
+        return core.EXIT_NO_APPROVAL, (
+            f"evidence by {who!r} is attested on {sha[:12]}, but there is no authenticated "
+            f"non-author approval by a person on this exact revision"
+        )
+    return core.EXIT_OK, (
+        f"evidence on {sha[:12]} by {who!r}, attested by {app}; separately approved by "
+        f"{', '.join(sorted(eligible))}, who is not an author"
+    )
 
 
 def evaluate(
@@ -191,8 +291,14 @@ def evaluate(
     commits: list[dict],
     reviewer: str | None = None,
     head: str | None = None,
+    app: str | None = None,
+    receipt: dict | None = None,
 ) -> tuple[int, str]:
-    """Return (exit code, reason). Exit 0 only with an eligible approval."""
+    """Return (exit code, reason). Exit 0 only with an eligible approval.
+
+    With *app*, the receipt is agent evidence and needs that App's attestation
+    IN ADDITION to the human approval; neither stands in for the other.
+    """
     if not isinstance(pr, dict) or not isinstance(pr.get("user"), dict):
         raise core.GateError("--pr must be a pull_request object with a user")
     sha, eligible, self_approved = approvals_on_head(pr, reviews, commits, head)
@@ -206,6 +312,8 @@ def evaluate(
             f"unattributed change on {sha[:12]}: commit author(s) with no linked "
             f"GitHub account ({', '.join(unlinked)}); a linked human author is required"
         )
+    if app is not None:
+        return _evaluate_two_facts(app, receipt, sha, eligible, authors(pr, commits), reviews)
     if who in authors(pr, commits):
         return core.EXIT_NO_APPROVAL, (
             f"self-approval refused for {sha[:12]}: the verifier {who!r} is an author "
@@ -242,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
                         help="receipt directory; the PASS receipt for the head names the verifier")
     parser.add_argument("--reviewer", default=None, help="verifier login (overrides --receipt-store)")
     parser.add_argument("--head-sha", default=None, help="head SHA override")
+    parser.add_argument("--repo", default=None, help="checkout of the head, so the receipt's tree hash is re-checked")
     args = parser.parse_args(argv)
 
     try:
@@ -251,11 +360,22 @@ def main(argv: list[str] | None = None) -> int:
         reviews = _rows(_read_json(args.reviews))
         commits = _rows(_read_json(args.commits)) if args.commits else []
         reviewer = args.reviewer
-        if reviewer is None:
+        app = evidence_app()
+        receipt = None
+        if app is not None:
+            if not args.receipt_store:
+                raise core.GateError("--receipt-store is required with an evidence App")
+            if not args.repo:
+                raise core.GateError(
+                    "--repo is required with an evidence App, so the receipt's tree is re-checked"
+                )
+            receipt = latest_pass(args.receipt_store, head_sha(pr, args.head_sha), args.repo)
+            reviewer = receipt["verifier"]
+        elif reviewer is None:
             if not args.receipt_store:
                 raise core.GateError("pass --reviewer or --receipt-store to bind the verifier")
-            reviewer = receipt_verifier(args.receipt_store, head_sha(pr, args.head_sha))
-        code, reason = evaluate(pr, reviews, commits, reviewer, args.head_sha)
+            reviewer = receipt_verifier(args.receipt_store, head_sha(pr, args.head_sha), args.repo)
+        code, reason = evaluate(pr, reviews, commits, reviewer, args.head_sha, app, receipt)
     except core.GateError as exc:
         print(f"pr-review: ERROR: {exc}", file=sys.stderr)
         return core.EXIT_ERROR

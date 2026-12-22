@@ -10,3 +10,5 @@ source_modules =
 forbidden_modules =
     gate.check
     gate.record
+    gate.evidence
+    gate.publish_evidence
