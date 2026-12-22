@@ -1,0 +1,37 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "d17460e11962e585593aa66fd042ef343bf58127",
+  "verifier": "Sr. E <agent-be5e46b2-0767-427d-9afe-1f7403bde4f3>",
+  "method": "Trusted-base formal run over the head specs: TLC honest + broken + staleness caught, Lean Gate.reachable_safe closed, live evidence.py build/verify on the real OutRoot",
+  "timestamp": "2026-12-22T20:13:36Z",
+  "verdict": "PASS+NOTES",
+  "artifacts_sha256": "cf7de8d4541697bb1685b00288fadb15f1d799f15e6af94866a32c751ba0573f",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/formal/Gate.lean",
+      "line": 114,
+      "sha256": "f850e5aded3c5308bac80d1633673dd35653674ef61294b78add04ec3628de38"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 63,
+      "sha256": "11cad3f02bec9a9d405a709a37106d600b0bf31223af56a8ca9e8f48a6ad8ce2"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/tests/test_attestation.py",
+      "line": 65,
+      "sha256": "0f2500c27c487f7fa774f0c494dfa827f8dea9f9c4752dcb57ca3f6e3a8c6c95"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 218,
+      "sha256": "725d9a90ecee6353c42c447e694f6790135736bcd97ad626e9114f863e8cd5f5"
+    }
+  ],
+  "notes": "Post-sync head: git tree a1126b2c is identical to 0142508, so the same verification carries over. Non-blocking follow-up: pass --expected-runner-sha to evidence.py verify and --signer-workflow to gh attestation verify; live GitHub Actions Sigstore cannot run offline."
+}
