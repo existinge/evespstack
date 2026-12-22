@@ -49,9 +49,9 @@ def _read_json(path: str) -> object:
     try:
         return json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except OSError as exc:
-        raise core.GateError(f"cannot read {path}: {exc}")
+        raise core.GateError(f"cannot read {path}: {exc}") from exc
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise core.GateError(f"{path} is not valid JSON: {exc}")
+        raise core.GateError(f"{path} is not valid JSON: {exc}") from exc
 
 
 def _rows(obj: object) -> list[dict]:

@@ -31,7 +31,7 @@ A desktop frame time tells you almost nothing about a mid-range phone. Measure o
 
 ## Output
 
-```
+```text
 Profile: <device class, throttle, viewport, DPR, duration>
 Budget: 16.7ms goal / 33ms floor
              p50     p95     dropped   draw calls   texture MB
