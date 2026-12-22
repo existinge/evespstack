@@ -1,0 +1,30 @@
+{
+  "name": "evespstack",
+  "displayName": "evespstack",
+  "version": "0.1.0",
+  "description": "Eve Williams' workspace, packaged like pstack. The skills and agent roster we actually use, in one versioned, installable place.",
+  "author": {
+    "name": "evebot"
+  },
+  "license": "MIT",
+  "logo": "assets/logo.png",
+  "keywords": [
+    "evespstack",
+    "evebot",
+    "openbot",
+    "skills",
+    "agents",
+    "workflow",
+    "verification"
+  ],
+  "category": "agent-workflows",
+  "tags": [
+    "skills",
+    "agents",
+    "verification",
+    "provenance",
+    "openbot"
+  ],
+  "skills": "./skills/",
+  "agents": "./agents/"
+}
