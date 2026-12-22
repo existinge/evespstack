@@ -1,0 +1,25 @@
+# CLAUDE
+
+- read the code before editing
+- run the tests before saying done
+- keep changes small and reviewable
+- name the work before the first tool call
+- report what changed and what you ran
+- do not push without approval
+- do not print secrets
+- keep the branch local by default
+- write the why in the code not in prose
+- put the long detail in a linked document
+- prefer structure over explanation
+- delete dead code instead of commenting
+- let the types say what a value is
+- let the tests say what must not break
+- let the linter own the style
+- keep the always-on file short
+- link out instead of pasting in
+- one idea per bullet
+- review the budget when it fails
+- read the code before editing
+- run the tests before saying done
+- keep changes small and reviewable
+- name the work before the first tool call

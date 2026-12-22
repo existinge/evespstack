@@ -1,0 +1,8 @@
+[tool.importlinter]
+root_packages = ["myapp"]
+
+[[tool.importlinter.contracts]]
+name = "web must not import db; call myapp.service instead"
+type = "forbidden"
+source_modules = ["myapp.web"]
+forbidden_modules = ["myapp.db"]

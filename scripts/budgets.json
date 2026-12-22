@@ -1,0 +1,12 @@
+{
+  "default_budget": 4096,
+  "globs": [
+    { "pattern": "**/agents.md", "budget": 512 },
+    { "pattern": "**/claude.md", "budget": 512 },
+    { "pattern": "**/rules.md", "budget": 1024 },
+    { "pattern": "**/*.md", "budget": 4096 }
+  ],
+  "always_on": ["**/agents.md", "**/claude.md", "**/rules.md"],
+  "always_on_budget": 1024,
+  "one_hop": true
+}

@@ -1,0 +1,11 @@
+[importlinter]
+root_package = myapp
+
+[importlinter:contract:web-must-not-import-db]
+name = web must not import db; call myapp.service or move shared code to myapp.shared instead
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    myapp.web
+forbidden_modules =
+    myapp.db

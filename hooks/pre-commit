@@ -1,0 +1,30 @@
+#!/bin/sh
+set -u
+
+repo="$(git rev-parse --show-toplevel)"
+hygiene_dir="${REPO_HYGIENE_DIR:-$repo/tools/repo-hygiene}"
+runner="$hygiene_dir/scripts/run_hygiene.py"
+
+if [ ! -f "$runner" ]; then
+    echo "pre-commit: repo-hygiene runner not found at $runner. Set REPO_HYGIENE_DIR to your repo-hygiene folder or re-run scripts/adopt.py." >&2
+    exit 1
+fi
+
+if [ -n "${PYTHON:-}" ]; then
+    "$PYTHON" -B "$runner" --root "$repo" --staged
+elif command -v uv >/dev/null 2>&1; then
+    uv run --no-project python -B "$runner" --root "$repo" --staged
+elif command -v python3 >/dev/null 2>&1; then
+    python3 -B "$runner" --root "$repo" --staged
+elif command -v python >/dev/null 2>&1; then
+    python -B "$runner" --root "$repo" --staged
+else
+    echo "pre-commit: Python not found. Install uv or python3 (or set PYTHON) so repo-hygiene can run." >&2
+    exit 1
+fi
+
+status=$?
+if [ "$status" -ne 0 ]; then
+    echo "pre-commit: blocked by repo-hygiene. Fix the errors named above before committing." >&2
+fi
+exit "$status"
