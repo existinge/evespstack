@@ -1,0 +1,19 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "git@github.com:example/repo.git",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "verifier": "SRE <agent-be5e46b2-0767-427d-9afe-1f7403bde4f3>",
+  "method": "TLA+/TLC model check + manual review",
+  "timestamp": "2026-12-22T12:00:00Z",
+  "verdict": "PASS",
+  "artifacts_sha256": "0000111122223333444455556666777788889999aaaabbbbccccddddeeeeffff",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "gate/core.py",
+      "line": 42,
+      "sha256": "1111222233334444555566667777888899990000aaaabbbbccccddddeeeeffff"
+    }
+  ],
+  "notes": "Example only. artifacts_sha256 is the SHA-256 of the commit's `git ls-tree -r --full-tree` output; each proof entry is a citation checked against that commit's tree."
+}

@@ -40,6 +40,12 @@ The agents we run in OpenBot, listed in [agents/README.md](agents/README.md). Ea
 - Nothing here is built that is already free or usable elsewhere; third-party skills stay in their own repositories and are pulled by lock file, never copied in.
 - Changes to evespstack follow the same cited-proof rule as the rest of the workspace: a change is a draft until the evidence that shows it works is attached.
 
+## verification gate
+
+The cited-proof rule is enforced in code, not only stated. [tools/verification-gate](tools/verification-gate/README.md) holds the gate: a change must carry a `PASS` receipt for its exact commit SHA, with cited proof (a file and line, or a command and its output) that is checked against that revision. [.github/workflows/verify-gate.yml](.github/workflows/verify-gate.yml) runs it on every pull request. To block a local push, install the hook at `tools/verification-gate/hooks/pre-push` (not installed automatically).
+
+The formal part of the gate vendors a pinned copy of the pstack `statechart` skill under `tools/verification-gate/formal/tool/statechart`; the runner refuses any other copy, so the tool it runs is fixed and reviewable. That is a pinned tool, not a skill.
+
 ## licence
 
 MIT. See [LICENSE](LICENSE).
