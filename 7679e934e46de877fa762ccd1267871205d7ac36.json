@@ -1,0 +1,43 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "7679e934e46de877fa762ccd1267871205d7ac36",
+  "verifier": "Sr. E <agent-be5e46b2-0767-427d-9afe-1f7403bde4f3>",
+  "method": "Independent trusted-base formal re-check: run_formal.ps1 5/5 PASS over the head specs, evidence build/verify on all ten OutRoot paths, every negative probe refused",
+  "timestamp": "2026-12-22T20:26:19Z",
+  "verdict": "PASS+NOTES",
+  "artifacts_sha256": "8a69d13eb967171ef6e967efd8bbfd9d2fb0c2baccc951e823422bca37443056",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 63,
+      "sha256": "d79c1314b3db8955737d2ec178dccc997181f2425ad415f3fa60177690443632"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 186,
+      "sha256": "d530e0e9bcae69e3138ed0ac2aef20f98856c2f65fd09db67e48a0eb7839c82f"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 120,
+      "sha256": "4f8f91823188cf16e8780c76ccacb225f068f83214ff4419600eda467a99ea18"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 129,
+      "sha256": "9706fd16f2aa6a7a1a99a0aaefaf075047f45d0ad21f5c31c1880e5fe8e290fc"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/tests/test_attestation.py",
+      "line": 80,
+      "sha256": "840a627f815a36a0eee92188903d8c7468087e5827a26b620f85721907a8d90d"
+    }
+  ],
+  "notes": "Both verifications PASS on this head: Security Reviewer closed the four wiring findings (0 Critical/High); Sr. E passed the ten-artifact binding. Live gh attestation verify / Actions path still unexercised. Two doc-only nits left unfixed so this SHA holds."
+}
