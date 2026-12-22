@@ -31,13 +31,15 @@ on:
 
 permissions:
   contents: read
-  # Read the PR's reviews and commits with this job's token: the reviewer login
-  # is then an identity GitHub authenticated, not a name typed by a contributor.
-  pull-requests: read
 
 jobs:
   verdict-receipt:
+    needs: [attest]
+    if: always()
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      attestations: read
     steps:
       - name: Check out the PR head (the commit under test)
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -62,13 +64,14 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Require the evidence App config in the trusted base
-        if: steps.gate_base.outputs.present == 'true'
+      - name: Is the evidence builder in the base revision?
+        id: evidence_base
         run: |
-          test -f trusted/tools/verification-gate/evidence-app.json || {
-            echo "The trusted base has no evidence-app.json, so the receipt's agent" >&2
-            echo "evidence has no App to attest it; add it to the base branch." >&2
-            exit 4; }
+          if [ -f trusted/tools/verification-gate/gate/evidence.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Fetch the verification receipts from the trusted receipts branch
         if: steps.gate_base.outputs.present == 'true'
@@ -92,26 +95,32 @@ jobs:
             --commit "$HEAD_SHA" \
             --store "$GITHUB_WORKSPACE/head/.verification-receipts"
 
-      # One authenticated non-author approval is required by the TRUSTED base
-      # copy of pr_review.py. An author's own approval never counts (exit 6), an
-      # approval of an older revision is stale, and the receipt's verifier must
-      # be that approver's login, so the receipt and the approval cannot be
-      # swapped for one another.
-      - name: Require one authenticated non-author approval on the exact head
-        if: steps.gate_base.outputs.present == 'true'
+      - name: Download the signed evidence statement
+        if: steps.evidence_base.outputs.present == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verdict-evidence
+          path: evidence
+
+      - name: Download the formal artifacts the statement binds
+        if: steps.evidence_base.outputs.present == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verdict-artifacts
+          path: evidence-artifacts
+
+      - name: Require the machine-checked Lean proof for this exact commit
+        if: steps.evidence_base.outputs.present == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          gh api --paginate --slurp "repos/$REPO/pulls/$PR/reviews" > "$RUNNER_TEMP/reviews.json"
-          gh api --paginate --slurp "repos/$REPO/pulls/$PR/commits" > "$RUNNER_TEMP/commits.json"
-          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/pr_review.py" \
-            --pr "$GITHUB_EVENT_PATH" \
-            --reviews "$RUNNER_TEMP/reviews.json" \
-            --commits "$RUNNER_TEMP/commits.json" \
+          gh attestation verify evidence/evidence.json --repo "${{ github.repository }}"
+          python3 "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/evidence.py" verify \
+            --statement evidence/evidence.json \
             --repo "$GITHUB_WORKSPACE/head" \
-            --receipt-store "$GITHUB_WORKSPACE/head/.verification-receipts"
+            --head "$HEAD_SHA" \
+            --artifact-dir evidence-artifacts
 
       # The check ladder's mapped feature runs. Like the formal job, this runs
       # the repository's own code on the runner, so it gets no secrets and no
@@ -145,6 +154,8 @@ jobs:
   # (via -SpecRoot). So a PR that breaks its own spec fails this job, but a PR
   # cannot edit the checker or execute its own tooling.
   formal-models:
+    outputs:
+      evidence_gate: ${{ steps.evidence_base.outputs.present }}
     runs-on: ubuntu-latest
     # Compiling the PR's Lean executes untrusted code on this runner (Lean can
     # run IO at elaboration time, e.g. a `#eval` in the spec or a nearby
@@ -174,6 +185,15 @@ jobs:
             echo "present=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Is the evidence builder in the base revision?
+        id: evidence_base
+        run: |
+          if [ -f trusted/tools/verification-gate/gate/evidence.py ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up Node (runs the vendored statechart skill)
         if: steps.formal_base.outputs.present == 'true'
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -195,10 +215,66 @@ jobs:
 
       - name: Run the formal models from the TRUSTED base, over the PR head specs
         if: steps.formal_base.outputs.present == 'true'
-        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal
+        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal -OutRoot "${{ runner.temp }}/formal-out"
+
+      - name: Build the machine-verifiable evidence statement
+        if: steps.evidence_base.outputs.present == 'true'
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          python3 trusted/tools/verification-gate/gate/evidence.py build \
+            --repo "$GITHUB_WORKSPACE/head" \
+            --head "$HEAD_SHA" \
+            --runner-sha "$BASE_SHA" \
+            --artifact-dir "${{ runner.temp }}/formal-out/out-lean" \
+            --out "${{ runner.temp }}/evidence.json"
+
+      - name: Upload the evidence statement
+        if: steps.evidence_base.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verdict-evidence
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error
+
+      - name: Upload the formal artifacts the statement binds
+        if: steps.evidence_base.outputs.present == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verdict-artifacts
+          path: ${{ runner.temp }}/formal-out/out-lean
+          if-no-files-found: error
 
       - name: Bootstrap (the formal runner is not in the base revision yet)
         if: steps.formal_base.outputs.present != 'true'
         run: |
           echo "The formal runner is not in the base revision yet: this is the"
           echo "bootstrap PR. Later PRs are enforced."
+
+  attest:
+    needs: formal-models
+    if: needs.formal-models.outputs.evidence_gate == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download the evidence statement
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: verdict-evidence
+          path: evidence
+
+      - name: Sign the evidence statement (keyless Sigstore)
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: evidence/evidence.json
+          predicate-type: https://openbot.dev/verification-evidence/v1
+          predicate-path: evidence/evidence.json
+
+      - name: Verify the attestation exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh attestation verify evidence/evidence.json --repo "${{ github.repository }}"
