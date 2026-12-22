@@ -1,0 +1,43 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "79bbf5f844fd7ba10d3b16c8c1cf72e71e84dea8",
+  "verifier": "Sr. E <agent-be5e46b2-0767-427d-9afe-1f7403bde4f3>",
+  "method": "Delta re-check of the attestation wiring: two --predicate-type additions; evidence.py/formal/tests byte-identical to 7679e93; live attest job signed and verified on this head",
+  "timestamp": "2026-12-22T20:31:35Z",
+  "verdict": "PASS+NOTES",
+  "artifacts_sha256": "fe00078d193f9aecb1d8984b3312dbf7e922f22b65f74b17bed4a0ce56e8a5e3",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 63,
+      "sha256": "d79c1314b3db8955737d2ec178dccc997181f2425ad415f3fa60177690443632"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/gate/evidence.py",
+      "line": 186,
+      "sha256": "d530e0e9bcae69e3138ed0ac2aef20f98856c2f65fd09db67e48a0eb7839c82f"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/tests/test_attestation.py",
+      "line": 80,
+      "sha256": "840a627f815a36a0eee92188903d8c7468087e5827a26b620f85721907a8d90d"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 121,
+      "sha256": "17344a18f6b642eee161d7d8f7d7ccc36019d9071dca6383d56e17be1f011f9a"
+    },
+    {
+      "kind": "file",
+      "file": ".github/workflows/verify-gate.yml",
+      "line": 293,
+      "sha256": "17344a18f6b642eee161d7d8f7d7ccc36019d9071dca6383d56e17be1f011f9a"
+    }
+  ],
+  "notes": "Security Reviewer confirmed the delta is exactly the two --predicate-type additions with the signer pin and fail-closed guard intact; Sr. E PASSed the unchanged evidence.py/formal/tests. The attest job on this head completed success live (attestation uploaded, Rekor logged)."
+}
