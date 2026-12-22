@@ -45,7 +45,7 @@ def _linked_receipt(repo: str, sha: str, store: str) -> tuple[dict, Path]:
         (path, obj)
         for path, obj in core.load_receipts(store)
         if "_invalid" not in obj
-        and obj.get("repo") == rid
+        and core.normalize_repo(obj.get("repo", "")) == rid
         and obj.get("commit") == sha
         and obj.get("verdict") in core.PASS_VERDICTS
     ]
@@ -130,7 +130,7 @@ def verify(args: argparse.Namespace) -> int:
         if not isinstance(meta.get(field), str) or not meta[field].strip():
             print(f"close: ERROR: record is missing {field}", file=sys.stderr)
             return core.EXIT_ERROR
-    if record.get("task_id") not in (None, meta["task_id"]):
+    if record.get("task_id") != meta["task_id"]:
         print("close: ERROR: record task_id disagrees with its linked notes", file=sys.stderr)
         return core.EXIT_ERROR
 
@@ -150,6 +150,17 @@ def verify(args: argparse.Namespace) -> int:
         print(f"close: ERROR: linked receipt {receipt_path} is missing", file=sys.stderr)
         return core.EXIT_NO_RECEIPT
     linked = json.loads(receipt_path.read_text(encoding="utf-8"))
+    try:
+        core.validate_receipt(linked)
+    except core.GateError as exc:
+        print(f"close: ERROR: linked receipt is invalid: {exc}", file=sys.stderr)
+        return core.EXIT_ERROR
+    if linked.get("verdict") not in core.PASS_VERDICTS:
+        print("close: ERROR: linked receipt is not a PASS / PASS+NOTES", file=sys.stderr)
+        return core.EXIT_ERROR
+    if core.normalize_repo(linked.get("repo", "")) != core.repo_id(args.repo):
+        print("close: ERROR: linked receipt names a different repo", file=sys.stderr)
+        return core.EXIT_ERROR
     if linked.get("commit") != sha or linked.get("artifacts_sha256") != meta["artifacts_sha256"]:
         print("close: ERROR: linked receipt no longer matches the revision", file=sys.stderr)
         return core.EXIT_STALE

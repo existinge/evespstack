@@ -171,6 +171,32 @@ class ClosureTests(unittest.TestCase):
         v = self.close("--verify-record", str(out))
         self.assertEqual(v.returncode, core.EXIT_STALE, v.stderr)
 
+    def test_build_matches_a_repo_spelled_by_ssh_or_https(self) -> None:
+        git(self.repo, "remote", "add", "origin", "git@github.com:example/scratch-repo.git")
+        self.assertEqual(core.repo_id(self.repo), "https://github.com/example/scratch-repo")
+        for spelling in (
+            "https://github.com/example/scratch-repo",
+            "https://github.com/example/scratch-repo.git",
+            "git@github.com:example/scratch-repo.git",
+        ):
+            self.store.mkdir(parents=True, exist_ok=True)
+            for old in self.store.glob("*.json"):
+                old.unlink()
+            self.write_raw(f"{self.sha_a}.json", repo=spelling)
+            out = self.repo / "closure.json"
+            b = self.build(out)
+            self.assertEqual(b.returncode, core.EXIT_OK, f"{spelling}: {b.stderr}")
+
+    def test_verify_record_refuses_a_null_task_id_row(self) -> None:
+        self.record(self.sha_a, "PASS")
+        out = self.repo / "closure.json"
+        self.build(out)
+        record = json.loads(out.read_text(encoding="utf-8"))
+        record["task_id"] = None
+        out.write_text(json.dumps(record), encoding="utf-8")
+        v = self.close("--verify-record", str(out))
+        self.assertEqual(v.returncode, core.EXIT_ERROR, v.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

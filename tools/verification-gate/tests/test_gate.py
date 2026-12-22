@@ -256,7 +256,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(r.returncode, core.EXIT_ERROR, r.stderr)
         self.assertIn("unreadable receipt", r.stderr)
 
-    def test_command_citation_with_matching_artifact_passes(self) -> None:
+    def test_command_only_proof_is_refused(self) -> None:
         cit = core.make_command_citation(
             self.repo, self.sha_a, "python -m unittest", "ab" * 32, "app.txt"
         )
@@ -264,11 +264,22 @@ class GateTests(unittest.TestCase):
         obj["proof"] = [cit]
         self.write_obj(f"{self.sha_a}.json", obj)
         r = self.run_check(self.sha_a)
+        self.assertEqual(r.returncode, core.EXIT_NO_PROOF, r.stderr)
+        self.assertIn("file + line", r.stderr)
+
+    def test_command_citation_alongside_a_file_citation_passes(self) -> None:
+        cit = core.make_command_citation(
+            self.repo, self.sha_a, "python -m unittest", "ab" * 32, "app.txt"
+        )
+        obj = self.pass_receipt()
+        obj["proof"] = [obj["proof"][0], cit]
+        self.write_obj(f"{self.sha_a}.json", obj)
+        r = self.run_check(self.sha_a)
         self.assertEqual(r.returncode, core.EXIT_OK, r.stderr)
 
     def test_command_citation_absent_artifact_is_refused(self) -> None:
         obj = self.pass_receipt()
-        obj["proof"] = [{
+        obj["proof"] = [obj["proof"][0], {
             "kind": "command", "command": "python -m unittest",
             "output_sha256": "ab" * 32, "artifact": "does/not/exist.py",
         }]
@@ -332,6 +343,44 @@ class GateTests(unittest.TestCase):
         self.assertIn("irreversible", r.stderr)
         chk = self.run_check(self.sha_a)
         self.assertEqual(chk.returncode, core.EXIT_FAIL, chk.stderr)
+
+    def test_normalize_repo_gives_one_form_for_one_repo(self) -> None:
+        self.assertEqual(
+            core.normalize_repo("https://github.com/example/repo.git"),
+            "https://github.com/example/repo",
+        )
+        self.assertEqual(
+            core.normalize_repo("git@github.com:example/repo.git"),
+            "https://github.com/example/repo",
+        )
+        self.assertEqual(
+            core.normalize_repo("https://GitHub.com/example/repo"),
+            "https://github.com/example/repo",
+        )
+
+    def test_a_fail_recorded_with_the_git_suffix_still_blocks(self) -> None:
+        self.write_raw_receipt(f"{self.sha_a}.json", repo=core.repo_id(self.repo) + ".git",
+                               verdict="FAIL")
+        r = self.run_check(self.sha_a)
+        self.assertEqual(r.returncode, core.EXIT_FAIL, r.stderr)
+
+    def test_a_fail_blocks_an_empty_commit_with_the_same_tree(self) -> None:
+        self.run_record(self.sha_a, "FAIL")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "empty")
+        empty = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        self.assertNotEqual(empty, self.sha_a)
+        self.assertEqual(core.artifacts_sha256(self.repo, empty),
+                         core.artifacts_sha256(self.repo, self.sha_a))
+        r = self.run_check(empty)
+        self.assertEqual(r.returncode, core.EXIT_FAIL, r.stderr)
+
+    def test_a_pass_for_an_empty_commit_with_a_failed_tree_is_refused(self) -> None:
+        self.run_record(self.sha_a, "FAIL")
+        git(self.repo, "commit", "--allow-empty", "-q", "-m", "empty")
+        empty = git(self.repo, "rev-parse", "HEAD").stdout.strip()
+        r = self.run_record(empty, "PASS")
+        self.assertEqual(r.returncode, core.EXIT_ERROR, r.stderr)
+        self.assertIn("irreversible", r.stderr)
 
     def test_fail_receipt_needs_no_proof(self) -> None:
         obj = core.make_receipt(
