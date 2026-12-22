@@ -134,11 +134,19 @@ substitute for the receipt, and the receipt cannot substitute for the approval.
 a detached worktree of the base commit and of the head. A required check must
 exit `0` on both revisions (a test that only passes after the change proves
 nothing about the parent), its mapped `paths` must exist at the head, and
-`compare: "same_stdout"` also requires identical output. A missing manifest is
-an error, not a pass; CI runs this step only when the manifest exists and says
-so plainly when there is nothing mapped. The commands are the repository's own
+`compare: "same_stdout"` also requires identical output. `compare:
+"red_to_green"` is the opt-in bug-repro mode: the parent must exit non-zero and
+the head must exit `0`, so a fix is shown to have changed the failing behaviour
+while every other check stays mandatory. The commands are the repository's own
 code, so run this where untrusted code is acceptable (no secrets, no write
 token).
+
+CI reads the map from the TRUSTED base revision and runs with
+`--require-map-for-code`: a code diff with no trusted manifest fails closed
+(exit `4`), and only a prose-only diff may pass with nothing mapped. Prose means
+a `.md`, `.markdown`, `.rst` or `.adoc` suffix; the path is not consulted, so
+`docs/script.py` is code and fails closed. A missing manifest is never treated
+as a pass for a code change.
 
 `--store <dir>` overrides the receipt directory; `VERIFICATION_RECEIPTS` sets the
 default. `VERIFICATION_GATE_DIR` points the hook at `gate/check.py`.
@@ -152,7 +160,12 @@ default. `VERIFICATION_GATE_DIR` points the hook at `gate/check.py`.
   `git push --no-verify` (deliberate).
 - **CI:** `.github/workflows/verify-gate.yml` checks a PR's head SHA against
   receipts fetched from a `verification-receipts` branch, and enforces the same
-  cited-proof rule through `check.py`. Files only; nothing is deployed.
+  cited-proof rule through `check.py`. The `verification-receipts` branch must
+  exist (an empty orphan branch is enough); until it does, every head is
+  unverified and refused. A `gate-tests` job checks out both the head and the
+  trusted base: it runs the head's gate code against the trusted base's tests
+  (so a PR cannot weaken the tests that judge it) and then the head's own tests
+  in place. Files only; nothing is deployed.
 
 ## Formal models (live)
 
@@ -250,4 +263,8 @@ else, a commit author is excluded, a stale or superseded approval is not an
 approval, and the receipt's verifier must be the eligible approver.
 `test_ladder` proves a mapped check runs on parent and head, a head-only pass is
 caught, stdout drift is caught, an absent mapped path blocks, and the manifest
-is required.
+is required. It also proves `red_to_green` passes only on a parent fail / head
+pass and fails when the parent also passes or the head fails while another
+check stays mandatory, and that `--require-map-for-code` fails closed (exit `4`)
+on a code diff with no trusted map, fails closed for `docs/script.py`, and
+exits `0` on a prose-only diff.

@@ -1,0 +1,31 @@
+{
+  "schema": "verification-gate/checks@1",
+  "checks": [
+    {
+      "id": "gate.unit",
+      "command": [
+        "python3",
+        "-I",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "tools/verification-gate/tests",
+        "-t",
+        "tools/verification-gate/tests",
+        "-v"
+      ],
+      "paths": [
+        "tools/verification-gate/gate/core.py",
+        "tools/verification-gate/gate/check.py",
+        "tools/verification-gate/gate/record.py",
+        "tools/verification-gate/gate/ladder.py",
+        "tools/verification-gate/gate/pr_review.py"
+      ],
+      "required": true,
+      "timeout": 300,
+      "compare": "same_exit"
+    }
+  ]
+}
