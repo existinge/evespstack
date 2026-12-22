@@ -120,7 +120,7 @@ jobs:
             --statement evidence/evidence.json \
             --repo "$GITHUB_WORKSPACE/head" \
             --head "$HEAD_SHA" \
-            --artifact-dir evidence-artifacts
+            --out-root evidence-artifacts
 
       # The check ladder's mapped feature runs. Like the formal job, this runs
       # the repository's own code on the runner, so it gets no secrets and no
@@ -215,7 +215,7 @@ jobs:
 
       - name: Run the formal models from the TRUSTED base, over the PR head specs
         if: steps.formal_base.outputs.present == 'true'
-        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal -OutRoot "$RUNNER_TEMP/formal-out" -OutRoot "${{ runner.temp }}/formal-out"
+        run: pwsh -NoProfile -File trusted/tools/verification-gate/formal/run_formal.ps1 -SpecRoot head/tools/verification-gate/formal -OutRoot "${{ runner.temp }}/formal-out"
 
       - name: Build the machine-verifiable evidence statement
         if: steps.evidence_base.outputs.present == 'true'
@@ -227,7 +227,7 @@ jobs:
             --repo "$GITHUB_WORKSPACE/head" \
             --head "$HEAD_SHA" \
             --runner-sha "$BASE_SHA" \
-            --artifact-dir "${{ runner.temp }}/formal-out/out-lean" \
+            --out-root "${{ runner.temp }}/formal-out" \
             --out "${{ runner.temp }}/evidence.json"
 
       - name: Upload the evidence statement
@@ -243,7 +243,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verdict-artifacts
-          path: ${{ runner.temp }}/formal-out/out-lean
+          path: ${{ runner.temp }}/formal-out
           if-no-files-found: error
 
       - name: Bootstrap (the formal runner is not in the base revision yet)
