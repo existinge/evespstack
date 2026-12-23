@@ -150,10 +150,21 @@ def file_citation(repo: str | Path, commit: str, path: str, line: int = 1) -> di
 
 
 def proof_from_tests(repo: str | Path, commit: str, names: list[str], fallback: str) -> list[dict]:
-    files = sorted({n for n in names if n})
-    if not files:
-        files = [fallback]
-    return [file_citation(repo, commit, f, 1) for f in files][:8]
+    """Citations to the mapped test lines at the head, skipping any file absent from that head.
+
+    A file the change removed must not stop the derived receipt (finding B14), so a missing citation is
+    skipped and the trusted fallback is tried last. Never raises for a missing file.
+    """
+    candidates = sorted({n for n in names if n} | {fallback})
+    out: list[dict] = []
+    for f in candidates:
+        try:
+            out.append(file_citation(repo, commit, f, 1))
+        except Refusal:
+            continue
+        if len(out) >= 8:
+            break
+    return out
 
 
 def derived_receipt(
@@ -311,7 +322,11 @@ def verify_statement(
     if not checks:
         raise Refusal("E_UNRUN_PASS", "a PASS receipt names no check")
     for check in checks:
-        if not check.get("command") or int(check.get("collected", 0)) <= 0:
+        if not check.get("command"):
+            raise Refusal("E_ZERO_TESTS", f"check {check.get('id')!r} names no command")
+        code = int(check.get("exit_code", 0))
+        collected = int(check.get("collected", 0))
+        if code == 5 or (code == 0 and collected <= 0):
             raise Refusal("E_ZERO_TESTS", f"check {check.get('id')!r} ran nothing")
     if required_checks is not None:
         recorded_ids = {c["id"] for c in checks}
@@ -402,6 +417,7 @@ def approval_is_independent(
     authors = {pr_author.lower()} | {a.lower() for a in commit_authors}
     latest = latest_decisions([r for r in reviews if isinstance(r, dict)])
     stale = ""
+    self_approved = ""
     for login, r in latest.items():
         if _review_state(r) not in ("APPROVED",):
             continue
@@ -409,7 +425,8 @@ def approval_is_independent(
             continue
         sha = _review_sha(r)
         if login in authors:
-            raise Refusal("E_APPROVAL_SELF", f"{login!r} is the author")
+            self_approved = login
+            continue
         if login not in trusted:
             continue
         if sha != head_sha:
@@ -418,6 +435,8 @@ def approval_is_independent(
         return
     if stale:
         raise Refusal("E_APPROVAL_STALE", f"the approval by {stale!r} sits on an older head")
+    if self_approved:
+        raise Refusal("E_APPROVAL_SELF", f"{self_approved!r} is the author")
     raise Refusal("E_NOT_APPROVED", "no trusted person approved this head")
 
 
