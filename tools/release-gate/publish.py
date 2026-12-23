@@ -95,16 +95,18 @@ def write_receipt(
 
 
 def write_pass_receipt(
-    repo: str, head: str, artifacts: str, statement: str | Path, out_dir: Path, notes: str,
+    folder: str, head: str, artifacts: str, statement: str | Path, out_dir: Path, notes: str,
+    address: str | None = None,
 ) -> str:
     """Write the derived PASS receipt, or return E_NO_RECEIPT when no mapped test line can be cited.
 
-    A receipt that cannot cite a mapped test line is not written; the caller then refuses the verdict
-    (finding B19), so the workflow never reports success with an empty receipt folder.
+    ``folder`` is read for the test citations; ``address`` (the trusted config.repo) is written as the
+    receipt's repo, so today's check.py can match it (finding 1). A receipt that cannot cite a mapped
+    test line is not written; the caller then refuses the verdict (finding B19).
     """
     try:
-        proof = receipt.proof_from_tests(repo, head, test_names_in_statement(statement))
-        write_receipt(repo, head, "PASS", "release-gate", artifacts, out_dir, proof, notes)
+        proof = receipt.proof_from_tests(folder, head, test_names_in_statement(statement))
+        write_receipt(address or folder, head, "PASS", "release-gate", artifacts, out_dir, proof, notes)
         return ""
     except Refusal as refusal:
         print(f"publish: no derived receipt written: {refusal}", file=sys.stderr)
@@ -142,11 +144,10 @@ def main(argv: list[str] | None = None) -> int:
         config, _policy = load_trusted(a.repo, a.base)
         artifacts = receipt.artifacts_sha256(a.repo, a.head)
         notes = derived_notes(config.signing)
-        if UNLINKED in authors:
-            raise Refusal("E_AUTHOR_UNLINKED", "a commit author has no linked GitHub account")
         verdict = evaluate(
             a.repo, base=a.base, head=a.head, statement_text=a.statement.read_text(encoding="utf-8"),
             cert=cert, artifacts={}, reviews=reviews, commit_authors=[x for x in authors if x],
+            unlinked_author=UNLINKED in authors,
             pr_author=a.pr_author, check_run=check_run, expected_pr=a.pr,
             expected_run_id=a.run_id, expected_run_attempt=a.run_attempt,
         )
@@ -159,7 +160,8 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"publish: release-verdict = {verdict} for {a.head[:12]}")
         if a.receipt_out:
-            failed = write_pass_receipt(a.repo, a.head, artifacts, a.statement, a.receipt_out, notes)
+            failed = write_pass_receipt(a.repo, a.head, artifacts, a.statement, a.receipt_out, notes,
+                                        config.repo)
             if failed:
                 verdict = "FAIL"
                 refusal_name = failed
