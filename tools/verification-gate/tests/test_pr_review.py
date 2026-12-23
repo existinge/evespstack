@@ -8,6 +8,7 @@ Run:
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,6 @@ import unittest
 from pathlib import Path
 
 GATE_DIR = Path(__file__).resolve().parent.parent
-PR_REVIEW = GATE_DIR / "gate" / "pr_review.py"
 sys.path.insert(0, str(GATE_DIR))
 
 from gate import core, pr_review  # noqa: E402
@@ -90,6 +90,25 @@ class PrReviewTests(unittest.TestCase):
         self.assertEqual(code, core.EXIT_NO_APPROVAL, reason)
         self.assertIn("self-approval refused", reason)
 
+    def test_a_bot_review_never_counts_as_the_human_approval(self) -> None:
+        bot = {"user": {"login": "some-other-agent[bot]", "type": "Bot"},
+               "state": "APPROVED", "commit_id": HEAD,
+               "submitted_at": "2026-01-01T00:00:00Z"}
+        code, reason = self.evaluate([bot], reviewer="some-other-agent[bot]")
+        self.assertEqual(code, core.EXIT_NO_APPROVAL, reason)
+        self.assertIn("no authenticated non-author approval", reason)
+
+    def test_an_unlinked_commit_author_is_refused(self) -> None:
+        unlinked = [{
+            "author": None, "committer": None,
+            "commit": {"author": {"name": "forge", "email": "forge@openbot.local"},
+                       "committer": {"name": "forge", "email": "forge@openbot.local"}},
+        }]
+        code, reason = self.evaluate([review("accomplice")], commits=unlinked,
+                                     reviewer="accomplice")
+        self.assertEqual(code, core.EXIT_NO_APPROVAL, reason)
+        self.assertIn("no linked GitHub account", reason)
+
     # -- the receipt's verifier must be the approver ----------------------
 
     def test_verifier_must_match_an_eligible_approver(self) -> None:
@@ -116,7 +135,10 @@ class PrReviewTests(unittest.TestCase):
         pr_path.write_text(json.dumps({"pull_request": pr()} if event else pr()), encoding="utf-8")
         reviews_path = tmp / "reviews.json"
         reviews_path.write_text(json.dumps([reviews]), encoding="utf-8")  # a page
-        args = [sys.executable, str(PR_REVIEW), "--pr", str(pr_path), "--reviews", str(reviews_path)]
+        tool_without_evidence_app = tmp / "tool"
+        shutil.copytree(GATE_DIR / "gate", tool_without_evidence_app / "gate",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        args = [sys.executable, str(tool_without_evidence_app / "gate" / "pr_review.py"), "--pr", str(pr_path), "--reviews", str(reviews_path)]
         if commits is not None:
             commits_path = tmp / "commits.json"
             commits_path.write_text(json.dumps(commits), encoding="utf-8")
