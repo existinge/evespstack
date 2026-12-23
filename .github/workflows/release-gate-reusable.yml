@@ -1,0 +1,181 @@
+# The protected release gate, as a reusable workflow. The caller (.github/workflows/release-gate.yml)
+# pins THIS file by full commit SHA, so the shell cannot be swapped by a pull request.
+#
+# Four jobs. No job both runs pull-request code and holds a secret or a write token.
+#   plan    - contents: read  - reads the trusted policy from the base revision and maps every path
+#   test    - contents: read  - runs only the mapped commands; no secrets, no write, no shared cache
+#   sign    - id-token + attestations: write (public repos only) - builds the statement, signs it
+#   publish - environment release-gate - re-verifies, writes the receipt, posts release-verdict
+#
+# Actions are pinned by commit SHA. Nothing here is deployed.
+name: release-gate-reusable
+
+on:
+  workflow_call:
+    inputs:
+      base_sha:
+        required: true
+        type: string
+      head_sha:
+        required: true
+        type: string
+      pr_number:
+        required: true
+        type: number
+      pr_author:
+        required: true
+        type: string
+      is_public:
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      required_checks: ${{ steps.plan.outputs.required_checks }}
+      protected: ${{ steps.plan.outputs.protected }}
+    steps:
+      - name: Check out the TRUSTED base revision (the policy lives here)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          path: trusted
+      - name: Check out the head (data only, never executed in this job)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.head_sha }}
+          fetch-depth: 0
+          path: head
+      - id: plan
+        working-directory: trusted
+        run: |
+          python3 tools/release-gate/gate/gate.py plan \
+            --repo "$GITHUB_WORKSPACE/trusted" --base "${{ inputs.base_sha }}" --head "${{ inputs.head_sha }}" \
+            > "$RUNNER_TEMP/plan.json"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          p = json.load(open(os.environ["RUNNER_TEMP"] + "/plan.json"))
+          print("required_checks=" + json.dumps(p["required_checks"]))
+          print("protected=" + json.dumps(p["protected_paths"]))
+          PY
+
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    # Runs pull-request code: no secrets, no write token, no shared cache, GitHub-hosted only.
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the head (the code under test)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.head_sha }}
+          path: head
+      - name: Restore test manifests and lockfiles from the base (rule 4)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.base_sha }}
+          path: trusted
+      - name: Run exactly the mapped checks and record exit code + collected count
+        working-directory: head
+        env:
+          REQUIRED: ${{ needs.plan.outputs.required_checks }}
+        run: |
+          python3 "$GITHUB_WORKSPACE/trusted/tools/release-gate/run_mapped.py" \
+            --repo "$GITHUB_WORKSPACE/head" \
+            --policy "$GITHUB_WORKSPACE/trusted/tools/release-gate/policy.json" \
+            --required "$REQUIRED" \
+            --out "$RUNNER_TEMP/checks.json"
+      - name: Upload what ran
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gate-checks
+          path: ${{ runner.temp }}/checks.json
+          if-no-files-found: error
+
+  sign:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    # Public repos only: private repos skip this job by trusted policy (rule 12). No head checkout.
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Check out the TRUSTED base revision (this is what runs)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.base_sha }}
+          path: trusted
+      - name: Download the checks the test job recorded
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gate-checks
+          path: checks
+      - name: Build the statement from what ran
+        working-directory: trusted
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          git -C "$GITHUB_WORKSPACE/trusted" fetch --depth=1 origin "$HEAD_SHA"
+          python3 tools/release-gate/build_statement.py \
+            --repo "$GITHUB_WORKSPACE/trusted" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
+            --checks checks/checks.json --out "$RUNNER_TEMP/statement.json"
+      - name: Sign the statement (public repos only; keyless Sigstore)
+        if: inputs.is_public
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v2, as pinned on main
+        with:
+          subject-path: ${{ runner.temp }}/statement.json
+          predicate-type: https://openbot.dev/verification-evidence/v2
+          predicate-path: ${{ runner.temp }}/statement.json
+      - name: Upload the statement
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gate-statement
+          path: ${{ runner.temp }}/statement.json
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, sign]
+    runs-on: ubuntu-latest
+    environment: release-gate
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: read
+    steps:
+      - name: Check out the TRUSTED base revision
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          path: trusted
+      - name: Download the statement and the checks
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gate-statement
+          path: statement
+      - name: Re-verify everything against the current head, then decide
+        working-directory: trusted
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_AUTHOR: ${{ inputs.pr_author }}
+          RELEASE_APP_TOKEN: ${{ secrets.RELEASE_APP_TOKEN }}
+        run: |
+          python3 tools/release-gate/publish.py \
+            --repo "$GITHUB_WORKSPACE/trusted" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" --pr-author "$PR_AUTHOR" --statement statement/statement.json
