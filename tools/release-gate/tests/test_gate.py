@@ -15,7 +15,7 @@ import pytest
 from gate import failhistory, receipt
 from gate.changes import MODE_SYMLINK, all_paths, changed_paths
 from gate.errors import Refusal
-from gate.gate import evaluate, plan
+from gate.gate import plan
 from gate.policy import coverage, load_config, load_policy, mapped_checks, protected_touched
 
 CONFIG = {
@@ -74,7 +74,6 @@ def write(repo: Path, path: str, text: str) -> None:
     p.write_text(text, encoding="utf-8", newline="\n")
 
 
-# --------------------------------------------------------------------------- policy / coverage
 
 
 def test_p1_positive_control_every_path_maps():
@@ -85,7 +84,7 @@ def test_p1_positive_control_every_path_maps():
 
 def test_n8_missing_policy_file_is_refused():
     with pytest.raises(Refusal) as e:
-        load_policy("", "")  # empty is not JSON -> missing
+        load_policy("", "")
     assert e.value.name == "E_POLICY_MISSING"
 
 
@@ -111,7 +110,6 @@ def test_protected_paths_are_detected():
     assert protected_touched(cfg(), [".github/workflows/x.yml", "README.md"]) == [".github/workflows/x.yml"]
 
 
-# --------------------------------------------------------------------------- changes
 
 
 def test_n8_deletion_and_rename_both_count(repo: Path):
@@ -147,7 +145,6 @@ def test_n8_symlink_is_seen_as_symlink(repo: Path, tmp_path: Path):
     assert any(c.kind == "symlink" or c.dst_mode == MODE_SYMLINK for c in changes)
 
 
-# --------------------------------------------------------------------------- FAIL history
 
 
 def _receipt(commit: str, tree: str, verdict: str) -> str:
@@ -155,7 +152,6 @@ def _receipt(commit: str, tree: str, verdict: str) -> str:
 
 
 def test_n7_fail_survives_deletion_from_the_receipts_branch(repo: Path, tmp_path: Path):
-    # an orphan receipts branch with one FAIL, then the FAIL file deleted in a later commit
     git(repo, "checkout", "-q", "--orphan", "verification-receipts")
     write(repo, "receipts/r1.json", _receipt("c" * 40, "d" * 40, "FAIL"))
     git(repo, "add", "-A")
@@ -171,13 +167,11 @@ def test_n7_fail_survives_deletion_from_the_receipts_branch(repo: Path, tmp_path
 
 
 def test_missing_receipts_branch_refuses_not_clean(repo: Path):
-    # PR #13 finding 3: a missing ref is a refusal, never a silent "no history"
     with pytest.raises(Refusal) as e:
         failhistory.history(str(repo), "refs/heads/verification-receipts")
     assert e.value.name == "E_RECEIPTS_MISSING"
 
 
-# --------------------------------------------------------------------------- receipt bindings
 
 
 def _statement(**over) -> dict:
@@ -283,7 +277,6 @@ def test_n8_check_that_collected_nothing_is_refused():
     assert e.value.name == "E_ZERO_TESTS"
 
 
-# --------------------------------------------------------------------------- signer pin (row N4)
 
 
 def test_n4_pr_merge_ref_is_refused():
@@ -320,7 +313,6 @@ def test_positive_control_pinned_signer_on_main_is_accepted():
     )
 
 
-# --------------------------------------------------------------------------- decision (rules 5, 8)
 
 
 def test_n6_app_id_unset_is_refused_not_skipped():
@@ -354,7 +346,6 @@ def test_rule8_formal_only_is_not_evaluated_not_pass():
     assert e.value.name == "E_FORMAL_ONLY"
 
 
-# --------------------------------------------------------------------------- approval (row N11)
 
 
 def test_n11_self_approval_is_refused():
@@ -379,7 +370,6 @@ def test_p2_independent_approval_on_this_head_is_accepted():
     receipt.approval_is_independent({"login": "eve", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40, trusted_reviewers=("eve",))
 
 
-# --------------------------------------------------------------------------- plan, end to end
 
 
 def test_plan_reads_policy_from_the_base_and_maps_every_path(repo: Path):
@@ -398,6 +388,5 @@ def test_plan_refuses_when_policy_is_absent_at_base(repo: Path):
     git(repo, "rm", "-q", "tools/release-gate/policy.json")
     git(repo, "commit", "-q", "-m", "drop policy")
     head = git(repo, "rev-parse", "HEAD")
-    # the base still has it, so plan works; a head-only policy change must not change the base read
     info = plan(str(repo), base, head)
     assert info["required"]

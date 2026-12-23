@@ -15,12 +15,12 @@ from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parent.parent  # tools/release-gate
+ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from gate import failhistory, receipt  # noqa: E402
 from gate.errors import Refusal  # noqa: E402
-from gate.gate import evaluate, render_caller, run_mapped  # noqa: E402
+from gate.gate import evaluate, render_caller  # noqa: E402
 from gate.policy import load_config, load_policy  # noqa: E402
 
 SIGNER = "a" * 40
@@ -65,7 +65,6 @@ def _verify(policy, statement, **over):
     receipt.verify_statement(statement, **kwargs)
 
 
-# -- A1/A2: the gate runs as a module ----------------------------------------
 
 def _gate_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
@@ -87,7 +86,6 @@ def test_a1_a2_gate_runs_as_a_module(tmp_path):
     subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "add"], check=True)
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    # the workflow runs `python3 -m gate.gate`; as a bare path it raised ImportError (finding 1)
     proc = subprocess.run(
         [sys.executable, "-m", "gate.gate", "plan", "--repo", str(repo / "tools" / "release-gate"),
          "--base", base, "--head", head],
@@ -97,12 +95,11 @@ def test_a1_a2_gate_runs_as_a_module(tmp_path):
     assert "release-gate-tests" in proc.stdout
 
 
-# -- A4: the real certificate fields -----------------------------------------
 
 def test_a4_real_certificate_uri_is_read():
     cert = {"buildSignerURI": "https://github.com/existinge/evespstack/.github/workflows/release-gate-reusable.yml@refs/heads/main",
             "buildSignerDigest": SIGNER}
-    receipt.verify_signer(cert, _config())  # must not raise
+    receipt.verify_signer(cert, _config())
 
 
 def test_a4_certificate_pull_ref_is_refused():
@@ -113,7 +110,6 @@ def test_a4_certificate_pull_ref_is_refused():
     assert e.value.name == "E_SIGNER_BRANCH"
 
 
-# -- A6: formal is gated by the policy ---------------------------------------
 
 def test_a6_formal_not_run_is_refused_when_a_formal_check_is_mapped():
     policy = _policy(formal=True)
@@ -128,7 +124,6 @@ def test_a6_formal_not_run_is_accepted_when_no_formal_check_is_mapped():
 
 
 def test_build_statement_does_not_hardcode_verified(tmp_path):
-    # the sign job passes --formal; NOT_RUN must survive into the statement (finding 1)
     policy = _policy()
     checks = [{"id": "release-gate-tests", "command": list(policy.checks["release-gate-tests"].command),
                "exit_code": 0, "collected": 1, "names": ["test_gate"], "artifact_sha256": ""}]
@@ -161,7 +156,6 @@ def test_build_statement_does_not_hardcode_verified(tmp_path):
     assert json.loads(out.read_text())["formal"] == "NOT_RUN"
 
 
-# -- C1: the isolated runner -------------------------------------------------
 
 def test_c1_policy_commands_use_isolated_mode():
     real = json.loads((ROOT / "policy.json").read_text(encoding="utf-8"))
@@ -170,7 +164,6 @@ def test_c1_policy_commands_use_isolated_mode():
 
 
 def test_c1_isolated_mode_ignores_a_root_pytest_module(tmp_path):
-    # a root pytest.py printing a fake pass; -P must not import it
     (tmp_path / "pytest.py").write_text("print('999 passed'); raise SystemExit(0)\n", encoding="utf-8")
     (tmp_path / "test_real.py").write_text("def test_real():\n    assert True\n", encoding="utf-8")
     fake = subprocess.run([sys.executable, "-m", "pytest", "-q", "test_real.py"], cwd=tmp_path,
@@ -186,7 +179,6 @@ def test_c1_no_catch_all_in_the_real_policy():
     assert "**" not in real["map"], "a '**' catch-all would wave unknown paths through (finding 2)"
 
 
-# -- C2/C3: evidence must equal the policy -----------------------------------
 
 def test_c2_evidence_missing_a_required_check_is_refused():
     policy = _policy()
@@ -227,7 +219,6 @@ def test_c3_wrong_run_attempt_is_refused():
     assert e.value.name == "E_RUN_MISMATCH"
 
 
-# -- B2/B3: the live FAIL layout ---------------------------------------------
 
 def _receipts_ref(repo: Path, files: dict[str, dict]) -> None:
     subprocess.run(["git", "-C", str(repo), "checkout", "-q", "--orphan", "verification-receipts"], check=True)
@@ -262,7 +253,6 @@ def test_b3_missing_receipts_ref_refuses(tmp_path):
     assert e.value.name == "E_RECEIPTS_MISSING"
 
 
-# -- D3/D4/D5: independent approval ------------------------------------------
 
 def test_d3_changes_requested_latest_is_refused():
     with pytest.raises(Refusal) as e:
@@ -291,7 +281,6 @@ def test_d5_author_in_different_capitals_is_refused():
     assert e.value.name == "E_APPROVAL_SELF"
 
 
-# -- the four jobs, end to end, with the workflow's own commands -------------
 
 def test_all_four_jobs_produce_a_pass(tmp_path):
     repo = _gate_repo(tmp_path)
@@ -314,24 +303,20 @@ def test_all_four_jobs_produce_a_pass(tmp_path):
     subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "z"], check=True)
     head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
     work = repo / "tools" / "release-gate"
-    # job plan (as the workflow runs it)
     plan = subprocess.run([sys.executable, "-m", "gate.gate", "plan", "--repo", str(repo),
                            "--base", base, "--head", head, "--out", str(tmp_path / "plan.json")],
                           cwd=work, capture_output=True, text=True)
     assert plan.returncode == 0, plan.stderr
-    # job test
     test = subprocess.run([sys.executable, "-m", "gate.gate", "test", "--repo", str(repo),
                            "--base", base, "--head", head, "--out", str(tmp_path / "checks.json")],
                           cwd=work, capture_output=True, text=True)
     assert test.returncode == 0, test.stderr
-    # job sign
     signed = subprocess.run([sys.executable, "build_statement.py", "--repo", str(repo), "--base", base,
                              "--head", head, "--pr", "13", "--run-id", "7", "--run-attempt", "1",
                              "--checks", str(tmp_path / "checks.json"), "--formal", "verified",
                              "--out", str(tmp_path / "statement.json")],
                             cwd=work, capture_output=True, text=True)
     assert signed.returncode == 0, signed.stderr
-    # job publish: the real certificate shape, on main, at the pinned digest
     _receipts_ref(repo, {"readme.md": {"note": "no verdicts yet"}})
     cert = {"buildSignerURI": "https://github.com/existinge/evespstack/.github/workflows/release-gate-reusable.yml@refs/heads/main",
             "buildSignerDigest": SIGNER}
@@ -342,7 +327,6 @@ def test_all_four_jobs_produce_a_pass(tmp_path):
     assert verdict == "PASS"
 
 
-# -- Riemann's pre-push items: the signer SHA and the caller pin --------------------------------
 
 _BASE_CFG = {"version": 1, "repo": "existinge/evespstack",
              "reusable_workflow": ".github/workflows/release-gate-reusable.yml", "signer_sha": "a" * 40,
