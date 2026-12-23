@@ -19,6 +19,7 @@ Credit: the machine-receipt bridge, PR #12 ``dbac7675``.
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import re
@@ -31,6 +32,10 @@ from .policy import Config, Policy
 
 SCHEMA = "verification-gate/release-receipt@2"
 PREDICATE_TYPE = "https://openbot.dev/verification-evidence/v2"
+RECEIPT_SCHEMA = "verification-gate/receipt@2"
+DERIVED_VERIFIER = "release-gate"
+DERIVED_NOTES = ("the mapped tests passed on this head; code under test can print fake passes and "
+                 "exit 0, so PASS means the mapped tests passed, not that the change is correct")
 
 BOUND_FIELDS = (
     "schema", "repo", "pr_number", "head_sha", "head_tree", "base_sha", "signer_sha", "runner_sha",
@@ -99,6 +104,87 @@ def artifact_hashes(items: dict[str, bytes]) -> dict[str, str]:
 
 def policy_blob_sha256(text: str) -> str:
     return sha256_bytes(text.encode())
+
+
+def normalize_repo(url: str) -> str:
+    s = (url or "").strip().rstrip("/")
+    if not s:
+        return s
+    if s.endswith(".git"):
+        s = s[:-4]
+    m = re.match(r"^(?:ssh://)?git@([^:/]+)[:/](.+)$", s)
+    if m:
+        return f"https://{m.group(1).lower()}/{m.group(2).rstrip('/')}"
+    if "://" in s:
+        rest = s.split("://", 1)[1]
+        host, slash, path = rest.partition("/")
+        if "@" in host:
+            host = host.rsplit("@", 1)[1]
+        host = host.lower()
+        return f"https://{host}/{path}" if slash else f"https://{host}"
+    return s
+
+
+def canonical_repo(repo: str) -> str:
+    if repo.startswith("http://") or repo.startswith("https://") or "@" in repo or "/" not in repo:
+        return normalize_repo(repo)
+    return normalize_repo(f"https://github.com/{repo}")
+
+
+def _blob_lines(text: str) -> list[str]:
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return [ln[:-1] if ln.endswith("\r") else ln for ln in lines]
+
+
+def file_citation(repo: str | Path, commit: str, path: str, line: int = 1) -> dict:
+    proc = subprocess.run(["git", "-C", str(repo), "show", f"{commit}:{path}"], capture_output=True)
+    if proc.returncode != 0:
+        raise Refusal("E_NO_RECEIPT", f"{path} is not a file at {commit[:12]}")
+    lines = _blob_lines(proc.stdout.decode("utf-8", "replace"))
+    if line < 1 or line > len(lines):
+        raise Refusal("E_NO_RECEIPT", f"{path}:{line} is out of range at {commit[:12]}")
+    return {"kind": "file", "file": path, "line": line,
+            "sha256": sha256_bytes(lines[line - 1].encode("utf-8"))}
+
+
+def proof_from_tests(repo: str | Path, commit: str, names: list[str], fallback: str) -> list[dict]:
+    files = sorted({n for n in names if n})
+    if not files:
+        files = [fallback]
+    return [file_citation(repo, commit, f, 1) for f in files][:8]
+
+
+def derived_receipt(
+    repo: str,
+    commit: str,
+    verdict: str,
+    method: str,
+    artifacts: str,
+    proof: list[dict] | None = None,
+    notes: str = DERIVED_NOTES,
+) -> dict:
+    if verdict not in ("PASS", "PASS+NOTES", "FAIL"):
+        raise Refusal("E_NO_RECEIPT", f"bad verdict {verdict!r}")
+    if not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
+        raise Refusal("E_NO_RECEIPT", "the receipt commit is not a 40-character lowercase hex SHA")
+    if not re.fullmatch(r"[0-9a-f]{64}", artifacts or ""):
+        raise Refusal("E_NO_RECEIPT", "the receipt artifact hash is not a 64-character hex digest")
+    if verdict != "FAIL" and not proof:
+        raise Refusal("E_NO_RECEIPT", "a PASS receipt must cite at least one mapped test line")
+    return {
+        "schema": RECEIPT_SCHEMA,
+        "repo": canonical_repo(repo),
+        "commit": commit,
+        "verifier": DERIVED_VERIFIER,
+        "method": method,
+        "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "verdict": verdict,
+        "artifacts_sha256": artifacts,
+        "proof": list(proof or []),
+        "notes": notes,
+    }
 
 
 def certificate_from(data: object) -> dict:
@@ -253,41 +339,86 @@ def decide(statement: dict, config: Config, policy: Policy) -> str:
     for check in statement["checks"]:
         if int(check["exit_code"]) != 0:
             raise Refusal("E_TEST_FAILED", f"check {check['id']!r} exited {check['exit_code']}")
-    if policy.formal_required and statement["signed"] != "SIGNED":
-        raise Refusal("E_SIGNATURE_REQUIRED", f"signed is {statement['signed']!r}, not SIGNED")
+    if config.signing == "required":
+        if policy.formal_required and statement["signed"] != "SIGNED":
+            raise Refusal("E_SIGNATURE_REQUIRED", f"signed is {statement['signed']!r}, not SIGNED")
+    elif statement["signed"] != "UNAVAILABLE":
+        raise Refusal("E_SIGNATURE_REQUIRED",
+                      f"the policy allows an unsigned receipt, but signed is {statement['signed']!r}")
     return "PASS"
 
 
+def _review_login(review: dict) -> str:
+    user = review.get("user") if isinstance(review.get("user"), dict) else {}
+    return str(review.get("login") or user.get("login") or "")
+
+
+def _review_state(review: dict) -> str:
+    return str(review.get("state", ""))
+
+
+def _review_type(review: dict) -> str:
+    user = review.get("user") if isinstance(review.get("user"), dict) else {}
+    return str(review.get("type") or user.get("type") or "")
+
+
+def _review_sha(review: dict) -> str:
+    return str(review.get("sha") or review.get("commit_id") or "")
+
+
+def latest_decisions(reviews: list[dict]) -> dict[str, dict]:
+    """The latest real decision per person, IGNORING a COMMENTED or PENDING review (finding 5)."""
+    latest: dict[str, dict] = {}
+    for r in reviews:
+        if not isinstance(r, dict):
+            continue
+        login = _review_login(r).lower()
+        if not login or _review_state(r) in ("COMMENTED", "PENDING", ""):
+            continue
+        prev = latest.get(login)
+        if prev is None or str(r.get("submitted_at", "")) >= str(prev.get("submitted_at", "")):
+            latest[login] = r
+    return latest
+
+
 def approval_is_independent(
-    approval: dict,
+    approval: dict | list[dict],
     *,
     pr_author: str,
     commit_authors: list[str],
     head_sha: str,
     trusted_reviewers: tuple[str, ...],
 ) -> None:
-    """Rule 5: a real APPROVED review, by a trusted USER, not an author, on this head.
+    """Rule 5: ANY trusted person whose latest decision, ignoring comments, is APPROVED on this head.
 
-    Reads GitHub's real review shape (``user.login``, ``user.type``, ``commit_id``) and the flat shape.
-    An empty reviewer list refuses (finding 3): one forgotten setting must not open the protected paths.
+    A stranger's earlier approval and a later comment from the trusted person must not block a valid
+    approval (finding 5). An empty reviewer list refuses (finding 3). Reads GitHub's real review shape
+    (``user.login``, ``user.type``, ``commit_id``) and the flat shape.
     """
+    reviews = approval if isinstance(approval, list) else [approval]
     if not trusted_reviewers:
         raise Refusal("E_TRUSTED_UNSET", "no trusted reviewer list is configured; refusing, not skipping")
-    user = approval.get("user") if isinstance(approval.get("user"), dict) else {}
-    login = str(approval.get("login") or user.get("login") or "")
-    lower = login.lower()
-    if str(approval.get("state", "")) != "APPROVED":
-        raise Refusal("E_NOT_APPROVED", f"the latest review by {login!r} is {approval.get('state')!r}")
-    reviewer_type = str(approval.get("type") or user.get("type") or "")
-    if reviewer_type != "User":
-        raise Refusal("E_NOT_APPROVED", f"{login!r} is a {reviewer_type!r}, not a person")
-    if lower not in {t.lower() for t in trusted_reviewers}:
-        raise Refusal("E_NOT_APPROVED", f"{login!r} is not on the trusted reviewer list")
-    if lower == pr_author.lower() or lower in {a.lower() for a in commit_authors}:
-        raise Refusal("E_APPROVAL_SELF", f"{login!r} is the author")
-    sha = approval.get("sha") or approval.get("commit_id")
-    if sha != head_sha:
-        raise Refusal("E_APPROVAL_STALE", "the approval sits on an older head")
+    trusted = {t.lower() for t in trusted_reviewers}
+    authors = {pr_author.lower()} | {a.lower() for a in commit_authors}
+    latest = latest_decisions([r for r in reviews if isinstance(r, dict)])
+    stale = ""
+    for login, r in latest.items():
+        if _review_state(r) not in ("APPROVED",):
+            continue
+        if _review_type(r) != "User":
+            continue
+        sha = _review_sha(r)
+        if login in authors:
+            raise Refusal("E_APPROVAL_SELF", f"{login!r} is the author")
+        if login not in trusted:
+            continue
+        if sha != head_sha:
+            stale = login
+            continue
+        return
+    if stale:
+        raise Refusal("E_APPROVAL_STALE", f"the approval by {stale!r} sits on an older head")
+    raise Refusal("E_NOT_APPROVED", "no trusted person approved this head")
 
 
 def verify_app(check_run: dict[str, object], config: Config) -> None:
