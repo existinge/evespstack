@@ -1,0 +1,29 @@
+# The caller. Small on purpose: it only forwards the pull-request facts to the reusable workflow,
+# which it pins by FULL COMMIT SHA so a pull request cannot swap the judge.
+#
+# `pull_request_target` runs this file from the DEFAULT branch, never from the head, and it holds no
+# secret of its own.
+#
+# The `uses:` SHA below is commit 0f1c8fc429948dc6d3ae3e8e25d8e1eafe4b03c1, which added the reusable
+# workflow. That is why this landed in two commits: one adds the reusable workflow, the next sets this
+# pin to it. A `pull_request_target` caller only takes effect from the default branch, so it is inert
+# until this merges; it does not need two pull requests.
+name: release-gate
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    uses: existinge/evespstack/.github/workflows/release-gate-reusable.yml@0f1c8fc429948dc6d3ae3e8e25d8e1eafe4b03c1
+    with:
+      base_sha: ${{ github.event.pull_request.base.sha }}
+      head_sha: ${{ github.event.pull_request.head.sha }}
+      pr_number: ${{ github.event.pull_request.number }}
+      pr_author: ${{ github.event.pull_request.user.login }}
+      is_public: ${{ github.event.repository.private == false }}
+    secrets: inherit
