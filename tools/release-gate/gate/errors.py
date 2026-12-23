@@ -50,6 +50,8 @@ CODES: dict[str, RefusalCode] = {
         RefusalCode("E_RUN_MISMATCH", 36, "N2", "the evidence is for another PR, run or attempt"),
         RefusalCode("E_NOT_APPROVED", 37, "N11", "the latest review is not an APPROVED review by a trusted user"),
         RefusalCode("E_TRUSTED_UNSET", 38, "N11", "no trusted reviewer list is configured; refusing, not skipping"),
+        RefusalCode("E_AUTHOR_UNLINKED", 39, "N11", "a commit author has no linked GitHub account"),
+        RefusalCode("E_HARNESS_LINK", 40, "N5", "a test-harness path is a link, so the base copy cannot be trusted"),
     )
 }
 

@@ -39,6 +39,7 @@ class Config:
     protected_paths: tuple[str, ...]
     receipts_ref: str
     trusted_reviewers: tuple[str, ...] = ()
+    signing: str = "required"
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,9 @@ def load_config(text: str) -> Config:
     signer_sha = str(data.get("signer_sha", ""))
     if signer_sha and not re.fullmatch(r"[0-9a-fA-F]{40}", signer_sha):
         raise Refusal("E_SIGNER_SHA", "signer_sha is not a 40-character hex commit")
+    signing = str(data.get("signing", "required"))
+    if signing not in ("required", "optional"):
+        raise Refusal("E_POLICY_MISSING", f"signing must be 'required' or 'optional', got {signing!r}")
     return Config(
         version=int(data.get("version", 1)),
         repo=str(data["repo"]),
@@ -102,6 +106,7 @@ def load_config(text: str) -> Config:
         protected_paths=tuple(str(p) for p in data["protected_paths"]),
         receipts_ref=str(data["receipts_ref"]),
         trusted_reviewers=tuple(str(t) for t in data.get("trusted_reviewers", [])),
+        signing=signing,
     )
 
 

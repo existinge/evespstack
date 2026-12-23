@@ -32,11 +32,19 @@ _PYTEST_COLLECTED = re.compile(r"(\d+)\s+passed")
 HARNESS_PATHS = (
     "tools/release-gate/tests",
     "tools/release-gate/conftest.py",
+    "tools/release-gate/pytest.ini",
     "pytest.ini",
     "tox.ini",
     "setup.cfg",
     "pyproject.toml",
 )
+
+
+def _is_link(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    checker = getattr(path, "is_junction", None)
+    return bool(checker and checker())
 
 
 def read_base_file(repo: str, base: str, path: str) -> str:
@@ -93,6 +101,10 @@ def restore_test_harness(
     """
     target = Path(workdir or repo)
     paths = harness_paths(policy, check_ids)
+    for rel in paths:
+        p = target / rel
+        if _is_link(p):
+            raise Refusal("E_HARNESS_LINK", f"{rel} is a link; refusing to restore a harness through it")
     for rel in paths:
         p = target / rel
         if p.is_dir():
@@ -165,7 +177,7 @@ def evaluate(
     statement_text: str,
     cert: dict,
     artifacts: dict[str, bytes],
-    approval: dict | None,
+    reviews: list[dict] | None,
     commit_authors: list[str],
     pr_author: str,
     check_run: dict[str, object] | None,
@@ -181,12 +193,15 @@ def evaluate(
     if merge_base.returncode != 0:
         raise Refusal("E_HEAD_NOT_FRESH", "the head does not contain the base")
     head_tree = subprocess.run(["git", "-C", repo, "rev-parse", f"{head}^{{tree}}"], capture_output=True).stdout.decode().strip()
-    verify_signer_flag = cert.get("_verified_attestation", True)
-    if verify_signer_flag:
-        receipt.verify_signer(cert, config)
-    else:
-        raise Refusal("E_SIGNER_MISMATCH", "the attestation was not verified")
     statement = receipt.parse_statement(statement_text)
+    if config.signing == "required":
+        if cert.get("_verified_attestation", True):
+            receipt.verify_signer(cert, config)
+        else:
+            raise Refusal("E_SIGNER_MISMATCH", "the attestation was not verified")
+    elif str(statement.get("signed", "")).upper() != "UNAVAILABLE":
+        raise Refusal("E_SIGNATURE_REQUIRED",
+                      "the policy allows an unsigned receipt, but the statement claims a signature")
     plan_info = plan(repo, base, head)
     head_artifacts = receipt.artifacts_sha256(repo, head)
     receipt.verify_statement(
@@ -197,10 +212,10 @@ def evaluate(
     )
     failhistory.refuse_if_failed(repo, config.receipts_ref, statement["head_sha"], head_artifacts)
     if plan_info["protected"]:
-        if approval is None:
+        if not reviews:
             raise Refusal("E_APPROVAL_MISSING", ", ".join(plan_info["protected"][:3]))
         receipt.approval_is_independent(
-            approval, pr_author=pr_author, commit_authors=commit_authors, head_sha=head,
+            reviews, pr_author=pr_author, commit_authors=commit_authors, head_sha=head,
             trusted_reviewers=config.trusted_reviewers,
         )
     if check_run is not None:
