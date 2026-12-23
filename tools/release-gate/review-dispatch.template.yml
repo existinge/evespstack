@@ -25,7 +25,7 @@ jobs:
           SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
-          PR=$(gh api "/repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq '.[0].number')
+          PR=$(gh api "/repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq ".[] | select(.head.sha == \"$SHA\") | .number" | head -n1)
           test -n "$PR"
           BASE=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.sha')
           AUTHOR=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.user.login')
@@ -39,7 +39,7 @@ jobs:
 
   gate:
     needs: resolve
-    uses: ./.github/workflows/release-gate-reusable.yml
+    uses: existinge/evespstack/.github/workflows/release-gate-reusable.yml@__SIGNER_SHA__
     with:
       base_sha: ${{ needs.resolve.outputs.base_sha }}
       head_sha: ${{ needs.resolve.outputs.head_sha }}

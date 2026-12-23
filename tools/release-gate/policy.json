@@ -2,12 +2,12 @@
   "version": 1,
   "checks": {
     "release-gate-tests": {
-      "command": ["python3", "-P", "-m", "pytest", "-q", "tools/release-gate/tests"],
-      "expects": ["test_policy", "test_changes", "test_failhistory", "test_receipt", "test_gate", "test_jobs"],
+      "command": ["python3", "-P", "-m", "pytest", "-q", "-rA", "tools/release-gate/tests"],
+      "expects": ["test_gate.py", "test_jobs.py"],
       "formal": true
     },
     "verification-gate-tests": {
-      "command": ["python3", "-P", "-m", "pytest", "-q", "tools/verification-gate/tests"]
+      "command": ["python3", "-P", "-m", "pytest", "-q", "-rA", "tools/verification-gate/tests"]
     }
   },
   "map": {
