@@ -1,0 +1,55 @@
+# Step 2 of the review hop. Copy to .github/workflows/release-gate-review-dispatch.yml in the follow-up PR.
+#
+# A `workflow_run` workflow runs the DEFAULT-branch version of this file, never the PR's copy, so a pull
+# request cannot swap it. It trusts nothing from step 1 except the reviewed head SHA, and looks up the
+# pull request, its base and its author through the API. It then calls the reusable workflow in this
+# repository, resolved at this default-branch commit.
+name: release-gate-review-dispatch
+
+on:
+  workflow_run:
+    workflows: ["release-gate-review"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      pr_number: ${{ steps.r.outputs.pr_number }}
+      head_sha: ${{ steps.r.outputs.head_sha }}
+      base_sha: ${{ steps.r.outputs.base_sha }}
+      pr_author: ${{ steps.r.outputs.pr_author }}
+      is_public: ${{ steps.r.outputs.is_public }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          PR=$(gh api "/repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq '.[0].number')
+          test -n "$PR"
+          BASE=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.sha')
+          AUTHOR=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.user.login')
+          {
+            echo "pr_number=$PR"
+            echo "head_sha=$SHA"
+            echo "base_sha=$BASE"
+            echo "pr_author=$AUTHOR"
+            echo "is_public=${{ github.event.repository.private == false }}"
+          } >> "$GITHUB_OUTPUT"
+
+  gate:
+    needs: resolve
+    uses: ./.github/workflows/release-gate-reusable.yml
+    with:
+      base_sha: ${{ needs.resolve.outputs.base_sha }}
+      head_sha: ${{ needs.resolve.outputs.head_sha }}
+      pr_number: ${{ fromJSON(needs.resolve.outputs.pr_number) }}
+      pr_author: ${{ needs.resolve.outputs.pr_author }}
+      is_public: ${{ needs.resolve.outputs.is_public == 'true' }}
+    secrets: inherit

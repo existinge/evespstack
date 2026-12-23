@@ -11,5 +11,6 @@
     "tools/verification-gate/**",
     ".verification/**"
   ],
-  "receipts_ref": "refs/heads/verification-receipts"
+  "receipts_ref": "refs/heads/verification-receipts",
+  "trusted_reviewers": []
 }

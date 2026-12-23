@@ -1,0 +1,26 @@
+# The caller. In the FOLLOW-UP pull request, copy this to .github/workflows/release-gate.yml and
+# replace __SIGNER_SHA__ (both here and in config/release-gate.json) with the full 40-character commit
+# that is on main and adds the reusable workflow. One value, two places, checked by a test.
+#
+# It has no direct review-event trigger. A review is handled by the two-step hop
+# (review-hop.template.yml + review-dispatch.template.yml), so this caller never runs on the PR's own
+# merge-ref copy of a workflow.
+name: release-gate
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    uses: existinge/evespstack/.github/workflows/release-gate-reusable.yml@__SIGNER_SHA__
+    with:
+      base_sha: ${{ github.event.pull_request.base.sha }}
+      head_sha: ${{ github.event.pull_request.head.sha }}
+      pr_number: ${{ github.event.pull_request.number }}
+      pr_author: ${{ github.event.pull_request.user.login }}
+      is_public: ${{ github.event.repository.private == false }}
+    secrets: inherit

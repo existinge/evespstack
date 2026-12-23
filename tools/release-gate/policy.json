@@ -2,20 +2,21 @@
   "version": 1,
   "checks": {
     "release-gate-tests": {
-      "command": ["python3", "-m", "pytest", "-q", "tools/release-gate/tests"],
-      "expects": ["test_policy", "test_changes", "test_failhistory", "test_receipt", "test_gate"]
+      "command": ["python3", "-P", "-m", "pytest", "-q", "tools/release-gate/tests"],
+      "expects": ["test_policy", "test_changes", "test_failhistory", "test_receipt", "test_gate", "test_jobs"],
+      "formal": true
     },
     "verification-gate-tests": {
-      "command": ["python3", "-m", "pytest", "-q", "tools/verification-gate/tests"]
+      "command": ["python3", "-P", "-m", "pytest", "-q", "tools/verification-gate/tests"]
     }
   },
   "map": {
     "tools/release-gate/**": ["release-gate-tests"],
     "tools/verification-gate/**": ["verification-gate-tests"],
     ".github/workflows/**": ["release-gate-tests"],
+    ".github/**": ["release-gate-tests"],
     "docs/**": ["release-gate-tests"],
-    "README.md": ["release-gate-tests"],
-    "**.md": ["release-gate-tests"],
-    "**": ["release-gate-tests", "verification-gate-tests"]
-  }
+    "README.md": ["release-gate-tests"]
+  },
+  "note": "No '**' catch-all (PR #13 finding 2). evespstack's own application code is deliberately UNMAPPED: until Eve adds a real check for it, a change under app/ stops the gate (E_PATH_UNMAPPED) instead of being waved through by an unrelated test."
 }
