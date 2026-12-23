@@ -49,14 +49,16 @@ def _is_link(path: Path) -> bool:
 
 def head_symlinks(repo: str, head: str) -> list[str]:
     """Every mode 120000 (symlink) entry in the head tree, so a PR cannot replace code with a link."""
-    proc = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--full-tree", head], capture_output=True)
+    proc = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--full-tree", head], capture_output=True)
     if proc.returncode != 0:
         raise Refusal("E_NO_RECEIPT", f"cannot read the tree of {head[:12]}")
     out: list[str] = []
-    for line in proc.stdout.decode("utf-8", "replace").splitlines():
-        meta, _, path = line.partition("\t")
-        if meta.startswith("120000 ") and path:
-            out.append(path)
+    for entry in proc.stdout.split(b"\x00"):
+        if not entry:
+            continue
+        meta, _, path = entry.partition(b"\t")
+        if meta.startswith(b"120000 ") and path:
+            out.append(path.decode("utf-8", "replace"))
     return out
 
 
@@ -245,6 +247,7 @@ def evaluate(
         expected_pr=expected_pr, expected_run_id=expected_run_id, expected_run_attempt=expected_run_attempt,
     )
     failhistory.refuse_if_failed(repo, config.receipts_ref, statement["head_sha"], head_artifacts)
+    verdict = receipt.decide(statement, config, policy)
     if plan_info["protected"]:
         if not reviews:
             raise Refusal("E_APPROVAL_MISSING", ", ".join(plan_info["protected"][:3]))
@@ -254,7 +257,7 @@ def evaluate(
         )
     if check_run is not None:
         receipt.verify_app(check_run, config)
-    return receipt.decide(statement, config, policy)
+    return verdict
 
 
 def _cli(argv: list[str] | None = None) -> int:
