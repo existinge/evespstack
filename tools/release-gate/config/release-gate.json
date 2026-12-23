@@ -5,11 +5,16 @@
   "signer_sha": "",
   "release_app_id": null,
   "policy_path": "tools/release-gate/policy.json",
+  "signing": "required",
   "protected_paths": [
     ".github/**",
     "tools/release-gate/**",
     "tools/verification-gate/**",
-    ".verification/**"
+    ".verification/**",
+    ".repo-hygiene/**",
+    "ruff.toml",
+    ".importlinter",
+    ".markdownlint.json"
   ],
   "receipts_ref": "refs/heads/verification-receipts",
   "trusted_reviewers": []

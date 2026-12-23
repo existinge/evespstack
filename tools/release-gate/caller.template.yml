@@ -9,6 +9,12 @@ permissions:
 
 jobs:
   gate:
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: read
+      id-token: write
+      attestations: write
     uses: existinge/evespstack/.github/workflows/release-gate-reusable.yml@__SIGNER_SHA__
     with:
       base_sha: ${{ github.event.pull_request.base.sha }}
