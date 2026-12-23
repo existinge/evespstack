@@ -52,7 +52,7 @@ def _statement(policy, **over) -> dict:
             "runner_sha": "3" * 40, "policy_blob_sha256": policy.blob_sha256, "run_id": 7, "run_attempt": 1,
             "checks": [{"id": "release-gate-tests", "command": list(cmd), "exit_code": 0, "collected": 1,
                         "names": ["test_gate"], "artifact_sha256": ""}],
-            "artifacts": {}, "formal": "VERIFIED", "release_verdict": "NOT_EVALUATED"}
+            "artifacts": {}, "signed": "SIGNED", "release_verdict": "NOT_EVALUATED"}
     base.update(over)
     return base
 
@@ -114,13 +114,13 @@ def test_a4_certificate_pull_ref_is_refused():
 def test_a6_formal_not_run_is_refused_when_a_formal_check_is_mapped():
     policy = _policy(formal=True)
     with pytest.raises(Refusal) as e:
-        receipt.decide(_statement(policy, formal="NOT_RUN"), _config(), policy)
-    assert e.value.name == "E_FORMAL_ONLY"
+        receipt.decide(_statement(policy, signed="NOT_RUN"), _config(), policy)
+    assert e.value.name == "E_SIGNATURE_REQUIRED"
 
 
 def test_a6_formal_not_run_is_accepted_when_no_formal_check_is_mapped():
     policy = _policy(formal=False)
-    assert receipt.decide(_statement(policy, formal="NOT_RUN"), _config(), policy) == "PASS"
+    assert receipt.decide(_statement(policy, signed="NOT_RUN"), _config(), policy) == "PASS"
 
 
 def test_build_statement_does_not_hardcode_verified(tmp_path):
@@ -149,11 +149,11 @@ def test_build_statement_does_not_hardcode_verified(tmp_path):
     proc = subprocess.run(
         [sys.executable, "build_statement.py", "--repo", str(repo), "--base", base, "--head", head,
          "--pr", "13", "--run-id", "7", "--run-attempt", "1", "--checks", str(tmp_path / "checks.json"),
-         "--formal", "not-run", "--out", str(out)],
+         "--signed", "not-run", "--out", str(out)],
         cwd=repo / "tools" / "release-gate", capture_output=True, text=True,
     )
     assert proc.returncode == 0, proc.stderr
-    assert json.loads(out.read_text())["formal"] == "NOT_RUN"
+    assert json.loads(out.read_text())["signed"] == "NOT_RUN"
 
 
 
@@ -196,6 +196,7 @@ def test_c2_evidence_with_a_different_command_is_refused():
     with pytest.raises(Refusal) as e:
         _verify(policy, statement)
     assert e.value.name == "E_EVIDENCE_MISMATCH"
+
 
 
 def test_c2_expected_names_must_be_present():
@@ -313,7 +314,7 @@ def test_all_four_jobs_produce_a_pass(tmp_path):
     assert test.returncode == 0, test.stderr
     signed = subprocess.run([sys.executable, "build_statement.py", "--repo", str(repo), "--base", base,
                              "--head", head, "--pr", "13", "--run-id", "7", "--run-attempt", "1",
-                             "--checks", str(tmp_path / "checks.json"), "--formal", "verified",
+                             "--checks", str(tmp_path / "checks.json"), "--signed", "signed",
                              "--out", str(tmp_path / "statement.json")],
                             cwd=work, capture_output=True, text=True)
     assert signed.returncode == 0, signed.stderr

@@ -189,7 +189,7 @@ def _statement(**over) -> dict:
         "run_attempt": 1,
         "checks": [{"id": "gate-tests", "command": ["true"], "exit_code": 0, "collected": 5, "names": [], "artifact_sha256": ""}],
         "artifacts": {},
-        "formal": "VERIFIED",
+        "signed": "SIGNED",
         "release_verdict": "NOT_EVALUATED",
     }
     base.update(over)
@@ -340,29 +340,29 @@ def test_n3_failed_mapped_test_is_refused():
 
 def test_rule8_formal_only_is_not_evaluated_not_pass():
     policy = pol()
-    statement = _statement(policy_blob_sha256=policy.blob_sha256, formal="NOT_RUN")
+    statement = _statement(policy_blob_sha256=policy.blob_sha256, signed="NOT_RUN")
     with pytest.raises(Refusal) as e:
         receipt.decide(statement, cfg(), policy)
-    assert e.value.name == "E_FORMAL_ONLY"
+    assert e.value.name == "E_SIGNATURE_REQUIRED"
 
 
 
 
 def test_n11_self_approval_is_refused():
     with pytest.raises(Refusal) as e:
-        receipt.approval_is_independent({"login": "existinge", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=())
+        receipt.approval_is_independent({"login": "existinge", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=("existinge",))
     assert e.value.name == "E_APPROVAL_SELF"
 
 
 def test_n11_commit_author_approval_is_refused():
     with pytest.raises(Refusal) as e:
-        receipt.approval_is_independent({"login": "openbotgit[bot]", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40, trusted_reviewers=())
+        receipt.approval_is_independent({"login": "openbotgit[bot]", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40, trusted_reviewers=("openbotgit[bot]",))
     assert e.value.name == "E_APPROVAL_SELF"
 
 
 def test_n11_stale_approval_is_refused():
     with pytest.raises(Refusal) as e:
-        receipt.approval_is_independent({"login": "eve", "sha": "0" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=())
+        receipt.approval_is_independent({"login": "eve", "sha": "0" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=("eve",))
     assert e.value.name == "E_APPROVAL_STALE"
 
 
