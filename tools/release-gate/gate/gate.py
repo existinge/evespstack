@@ -47,6 +47,39 @@ def _is_link(path: Path) -> bool:
     return bool(checker and checker())
 
 
+def head_symlinks(repo: str, head: str) -> list[str]:
+    """Every mode 120000 (symlink) entry in the head tree, so a PR cannot replace code with a link."""
+    proc = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--full-tree", head], capture_output=True)
+    if proc.returncode != 0:
+        raise Refusal("E_NO_RECEIPT", f"cannot read the tree of {head[:12]}")
+    out: list[str] = []
+    for line in proc.stdout.decode("utf-8", "replace").splitlines():
+        meta, _, path = line.partition("\t")
+        if meta.startswith("120000 ") and path:
+            out.append(path)
+    return out
+
+
+def _literal_prefix(glob: str) -> str:
+    return glob.split("*", 1)[0].rstrip("/")
+
+
+def refuse_mapped_symlinks(repo: str, head: str, policy: Policy) -> None:
+    """Refuse a head symlink at, above or inside any mapped path (finding C14).
+
+    A PR can replace a tested code folder with a symlink into the runner's trusted checkout, so the
+    tests would pass on the trusted copy. Checking only the harness paths misses it.
+    """
+    symlinks = head_symlinks(repo, head)
+    if not symlinks:
+        return
+    prefixes = {p for p in (_literal_prefix(g) for g, _ in policy.mapping) if p}
+    for link in symlinks:
+        for pref in prefixes:
+            if link == pref or link.startswith(pref + "/") or pref.startswith(link + "/"):
+                raise Refusal("E_HARNESS_LINK", f"{link} is a symlink that touches the mapped path {pref}")
+
+
 def read_base_file(repo: str, base: str, path: str) -> str:
     proc = subprocess.run(["git", "-C", repo, "show", f"{base}:{path}"], capture_output=True)
     if proc.returncode != 0:
@@ -138,6 +171,7 @@ def restore_test_harness(
 def plan(repo: str, base: str, head: str) -> dict:
     """Job `plan`: what must run, and what is protected. Raises on any coverage gap (row N8)."""
     config, policy = load_trusted(repo, base)
+    refuse_mapped_symlinks(repo, head, policy)
     changes = changed_paths(repo, base, head)
     paths = all_paths(changes)
     required = coverage(policy, paths)

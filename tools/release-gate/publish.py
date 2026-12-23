@@ -64,13 +64,21 @@ def test_names_in_statement(path: str | Path) -> list[str]:
     return names
 
 
+def derived_notes(signing: str) -> str:
+    """The receipt notes; a repo whose trusted policy skipped signing must say so (rule 12)."""
+    if signing == "required":
+        return receipt.DERIVED_NOTES
+    return receipt.DERIVED_NOTES + "; attestation: unavailable (trusted policy skipped signing)"
+
+
 def write_receipt(
     repo: str, head: str, verdict: str, method: str, artifacts: str, out_dir: Path,
-    proof: list[dict] | None = None,
+    proof: list[dict] | None = None, notes: str | None = None,
 ) -> Path:
     """Write one full ``receipt@2``, keyed by head commit, that the existing gate can read."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    obj = receipt.derived_receipt(repo, head, verdict, method, artifacts, proof=proof)
+    obj = receipt.derived_receipt(repo, head, verdict, method, artifacts, proof=proof,
+                                  notes=notes if notes is not None else receipt.DERIVED_NOTES)
     path = out_dir / f"{head[:20]}.json"
     path.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
     return path
@@ -102,9 +110,11 @@ def main(argv: list[str] | None = None) -> int:
     artifacts = ""
     verdict = "FAIL"
     refusal_name = ""
+    notes = receipt.DERIVED_NOTES
     try:
         config, _policy = load_trusted(a.repo, a.base)
         artifacts = receipt.artifacts_sha256(a.repo, a.head)
+        notes = derived_notes(config.signing)
         if UNLINKED in authors:
             raise Refusal("E_AUTHOR_UNLINKED", "a commit author has no linked GitHub account")
         verdict = evaluate(
@@ -117,13 +127,18 @@ def main(argv: list[str] | None = None) -> int:
         refusal_name = refusal.name
         print(f"publish: REFUSED: {refusal}", file=sys.stderr)
         if refusal.name == "E_TEST_FAILED" and a.receipt_out:
-            write_receipt(config.repo, a.head, "FAIL", str(refusal.name), artifacts, a.receipt_out)
+            write_receipt(config.repo, a.head, "FAIL", str(refusal.name), artifacts, a.receipt_out,
+                          notes=notes)
     else:
         print(f"publish: release-verdict = {verdict} for {a.head[:12]}")
         if a.receipt_out:
-            proof = receipt.proof_from_tests(a.repo, a.head, test_names_in_statement(a.statement),
-                                             FALLBACK_CITATION)
-            write_receipt(config.repo, a.head, "PASS", "release-gate", artifacts, a.receipt_out, proof)
+            try:
+                proof = receipt.proof_from_tests(a.repo, a.head, test_names_in_statement(a.statement),
+                                                 FALLBACK_CITATION)
+                write_receipt(config.repo, a.head, "PASS", "release-gate", artifacts, a.receipt_out,
+                              proof, notes)
+            except Refusal as refusal:
+                print(f"publish: no derived receipt written: {refusal}", file=sys.stderr)
     if a.verdict_out:
         a.verdict_out.write_text(json.dumps({"verdict": verdict, "refusal": refusal_name,
                                              "artifacts_sha256": artifacts}, indent=2) + "\n", encoding="utf-8")
