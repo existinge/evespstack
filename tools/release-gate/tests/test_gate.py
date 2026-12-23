@@ -8,9 +8,12 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from gate import failhistory, receipt
 from gate.changes import MODE_SYMLINK, all_paths, changed_paths
@@ -112,6 +115,7 @@ def test_protected_paths_are_detected():
 
 
 
+
 def test_n8_deletion_and_rename_both_count(repo: Path):
     write(repo, "src/a.py", "1\n")
     write(repo, "src/b.py", "2\n")
@@ -147,6 +151,7 @@ def test_n8_symlink_is_seen_as_symlink(repo: Path, tmp_path: Path):
 
 
 
+
 def _receipt(commit: str, tree: str, verdict: str) -> str:
     return json.dumps({"commit": commit, "tree": tree, "verdict": verdict, "method": "test"})
 
@@ -170,6 +175,7 @@ def test_missing_receipts_branch_refuses_not_clean(repo: Path):
     with pytest.raises(Refusal) as e:
         failhistory.history(str(repo), "refs/heads/verification-receipts")
     assert e.value.name == "E_RECEIPTS_MISSING"
+
 
 
 
@@ -279,6 +285,7 @@ def test_n8_check_that_collected_nothing_is_refused():
 
 
 
+
 def test_n4_pr_merge_ref_is_refused():
     with pytest.raises(Refusal) as e:
         receipt.verify_signer(
@@ -311,6 +318,7 @@ def test_positive_control_pinned_signer_on_main_is_accepted():
         {"buildSignerWorkflow": CONFIG["reusable_workflow"], "buildSignerRef": "refs/heads/main", "buildSignerDigest": "a" * 40},
         cfg(),
     )
+
 
 
 
@@ -348,6 +356,7 @@ def test_rule8_formal_only_is_not_evaluated_not_pass():
 
 
 
+
 def test_n11_self_approval_is_refused():
     with pytest.raises(Refusal) as e:
         receipt.approval_is_independent({"login": "existinge", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=("existinge",))
@@ -368,6 +377,7 @@ def test_n11_stale_approval_is_refused():
 
 def test_p2_independent_approval_on_this_head_is_accepted():
     receipt.approval_is_independent({"login": "eve", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40, trusted_reviewers=("eve",))
+
 
 
 

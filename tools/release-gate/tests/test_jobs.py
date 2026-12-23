@@ -66,6 +66,7 @@ def _verify(policy, statement, **over):
 
 
 
+
 def _gate_repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
     dest = repo / "tools" / "release-gate"
@@ -198,7 +199,6 @@ def test_c2_evidence_with_a_different_command_is_refused():
     assert e.value.name == "E_EVIDENCE_MISMATCH"
 
 
-
 def test_c2_expected_names_must_be_present():
     policy = _policy(expects=("test_other",))
     with pytest.raises(Refusal) as e:
@@ -323,7 +323,7 @@ def test_all_four_jobs_produce_a_pass(tmp_path):
             "buildSignerDigest": SIGNER}
     verdict = evaluate(str(repo), base=base, head=head,
                        statement_text=(tmp_path / "statement.json").read_text(encoding="utf-8"),
-                       cert=cert, artifacts={}, approval=None, commit_authors=[], pr_author="existinge",
+                       cert=cert, artifacts={}, reviews=[], commit_authors=[], pr_author="existinge",
                        check_run=None, expected_pr=13, expected_run_id=7, expected_run_attempt=1)
     assert verdict == "PASS"
 
