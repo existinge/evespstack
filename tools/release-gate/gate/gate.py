@@ -158,15 +158,18 @@ def restore_test_harness(
             dest.write_bytes(blob.stdout)
             restored.append(rel)
         else:
-            ls = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", f"{base}:{rel}"],
+            ls = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "-z", "--name-only", f"{base}:{rel}"],
                                 capture_output=True)
-            for sub in ls.stdout.decode("utf-8", "replace").splitlines():
+            for sub in ls.stdout.decode("utf-8", "replace").split("\x00"):
+                if not sub:
+                    continue
                 blob = subprocess.run(["git", "-C", repo, "show", f"{base}:{rel}/{sub}"], capture_output=True)
-                if blob.returncode == 0:
-                    d = target / rel / sub
-                    d.parent.mkdir(parents=True, exist_ok=True)
-                    d.write_bytes(blob.stdout)
-                    restored.append(f"{rel}/{sub}")
+                if blob.returncode != 0:
+                    raise Refusal("E_HARNESS_RESTORE", f"cannot restore {rel}/{sub} from {base[:12]}")
+                d = target / rel / sub
+                d.parent.mkdir(parents=True, exist_ok=True)
+                d.write_bytes(blob.stdout)
+                restored.append(f"{rel}/{sub}")
     return restored
 
 
@@ -217,6 +220,7 @@ def evaluate(
     commit_authors: list[str],
     pr_author: str,
     check_run: dict[str, object] | None,
+    unlinked_author: bool = False,
     expected_pr: int | None = None,
     expected_run_id: int | None = None,
     expected_run_attempt: int | None = None,
@@ -248,6 +252,8 @@ def evaluate(
     )
     failhistory.refuse_if_failed(repo, config.receipts_ref, statement["head_sha"], head_artifacts)
     verdict = receipt.decide(statement, config, policy)
+    if unlinked_author:
+        raise Refusal("E_AUTHOR_UNLINKED", "a commit author has no linked GitHub account")
     if plan_info["protected"]:
         if not reviews:
             raise Refusal("E_APPROVAL_MISSING", ", ".join(plan_info["protected"][:3]))
