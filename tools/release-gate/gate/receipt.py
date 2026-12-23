@@ -36,6 +36,8 @@ RECEIPT_SCHEMA = "verification-gate/receipt@2"
 DERIVED_VERIFIER = "release-gate"
 DERIVED_NOTES = ("the mapped tests passed on this head; code under test can print fake passes and "
                  "exit 0, so PASS means the mapped tests passed, not that the change is correct")
+DERIVED_FAIL_NOTES = ("a mapped check failed on this head; this FAIL is permanent for this commit "
+                      "and for its tree, so the fix is a new commit")
 
 BOUND_FIELDS = (
     "schema", "repo", "pr_number", "head_sha", "head_tree", "base_sha", "signer_sha", "runner_sha",
