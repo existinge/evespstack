@@ -149,15 +149,15 @@ def file_citation(repo: str | Path, commit: str, path: str, line: int = 1) -> di
             "sha256": sha256_bytes(lines[line - 1].encode("utf-8"))}
 
 
-def proof_from_tests(repo: str | Path, commit: str, names: list[str], fallback: str) -> list[dict]:
-    """Citations to the mapped test lines at the head, skipping any file absent from that head.
+def proof_from_tests(repo: str | Path, commit: str, names: list[str], fallback: str | None = None) -> list[dict]:
+    """Citations to the MAPPED test lines at the head, skipping a file absent from that head.
 
-    A file the change removed must not stop the derived receipt (finding B14), so a missing citation is
-    skipped and the trusted fallback is tried last. Never raises for a missing file.
+    Only the test files the run actually named are cited, so a receipt cites real mapped test lines
+    (rule 9). A removed file is skipped (finding B14). The ``fallback`` argument is kept for callers and
+    is not used: a non-test fallback is not a mapped test line, so no proof means no derived receipt.
     """
-    candidates = sorted({n for n in names if n} | {fallback})
     out: list[dict] = []
-    for f in candidates:
+    for f in sorted({n for n in names if n}):
         try:
             out.append(file_citation(repo, commit, f, 1))
         except Refusal:
@@ -340,7 +340,7 @@ def verify_statement(
                 raise Refusal("E_EVIDENCE_MISMATCH", f"check {cid!r} is not in the policy")
             if tuple(check.get("command", ())) != spec.command:
                 raise Refusal("E_EVIDENCE_MISMATCH", f"check {cid!r} ran a different command than the policy")
-            if spec.expects:
+            if spec.expects and int(check.get("exit_code", 0)) == 0:
                 names = {n.split("::")[0] for n in check.get("names", ())}
                 missing = [e for e in spec.expects if not any(e in n for n in names)]
                 if missing:
