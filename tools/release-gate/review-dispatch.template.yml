@@ -1,9 +1,3 @@
-# Step 2 of the review hop. Copy to .github/workflows/release-gate-review-dispatch.yml in the follow-up PR.
-#
-# A `workflow_run` workflow runs the DEFAULT-branch version of this file, never the PR's copy, so a pull
-# request cannot swap it. It trusts nothing from step 1 except the reviewed head SHA, and looks up the
-# pull request, its base and its author through the API. It then calls the reusable workflow in this
-# repository, resolved at this default-branch commit.
 name: release-gate-review-dispatch
 
 on:

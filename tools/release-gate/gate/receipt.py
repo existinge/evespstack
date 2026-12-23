@@ -25,7 +25,6 @@ from .policy import Config, Policy
 SCHEMA = "verification-gate/release-receipt@2"
 PREDICATE_TYPE = "https://openbot.dev/verification-evidence/v2"
 
-# Rule 2. A statement that is missing any of these, or that carries a key outside them, is refused.
 BOUND_FIELDS = (
     "schema", "repo", "pr_number", "head_sha", "head_tree", "base_sha", "signer_sha", "runner_sha",
     "policy_blob_sha256", "run_id", "run_attempt", "checks", "artifacts", "formal", "release_verdict",
@@ -56,9 +55,9 @@ class Statement:
     run_id: int
     run_attempt: int
     checks: tuple[CheckResult, ...]
-    artifacts: dict[str, str]  # path -> sha256
-    formal: str  # "VERIFIED" (signed) | "NOT_RUN" (never signed) | "unavailable" (private repo)
-    release_verdict: str  # always "NOT_EVALUATED" until the gate itself decides
+    artifacts: dict[str, str]
+    formal: str
+    release_verdict: str
 
     def to_json(self) -> str:
         return json.dumps(asdict(self), indent=2, sort_keys=True) + "\n"
@@ -80,7 +79,6 @@ def policy_blob_sha256(text: str) -> str:
     return sha256_bytes(text.encode())
 
 
-# ---------------------------------------------------------------- verification (trusted side)
 
 def parse_statement(text: str) -> dict:
     try:
@@ -95,7 +93,6 @@ def parse_statement(text: str) -> dict:
         raise Refusal("E_MISSING_FIELD", f"missing {', '.join(missing)}")
     extra = sorted(keys - set(BOUND_FIELDS))
     if extra:
-        # an unexpected field is refused, not ignored: a later reader might trust it
         raise Refusal("E_MISSING_FIELD", f"unexpected {', '.join(extra)}")
     return data
 
@@ -126,7 +123,6 @@ def verify_signer(cert: dict, config: Config) -> None:
     if workflow != config.reusable_workflow:
         raise Refusal("E_SIGNER_MISMATCH", f"{workflow!r} is not the pinned reusable workflow")
     if ref.startswith("refs/pull/"):
-        # the PR's own workflow: exactly what PR #12 was fooled by (row N4)
         raise Refusal("E_SIGNER_BRANCH", f"signed from the pull-request merge ref {ref!r}")
     if not ref.startswith("refs/heads/"):
         raise Refusal("E_SIGNER_BRANCH", f"signed from {ref!r}, not a protected branch")
@@ -172,18 +168,15 @@ def verify_statement(
         raise Refusal("E_STATEMENT_EDITED", "the policy blob does not match the statement")
     if statement["signer_sha"] != config.signer_sha:
         raise Refusal("E_SIGNER_SHA", "the statement pins another signer")
-    # finding 4: the PR, run and attempt must be this one
     if expected_pr is not None and int(statement["pr_number"]) != expected_pr:
         raise Refusal("E_RUN_MISMATCH", f"statement PR {statement['pr_number']} is not {expected_pr}")
     if expected_run_id is not None and int(statement["run_id"]) != expected_run_id:
         raise Refusal("E_RUN_MISMATCH", f"statement run {statement['run_id']} is not {expected_run_id}")
     if expected_run_attempt is not None and int(statement["run_attempt"]) != expected_run_attempt:
         raise Refusal("E_RUN_MISMATCH", f"statement attempt {statement['run_attempt']} is not {expected_run_attempt}")
-    # artifacts: the statement must hash the very bytes on disk, and name no extra
     if artifacts:
         if artifact_hashes(artifacts) != statement["artifacts"]:
             raise Refusal("E_ARTIFACT_MISMATCH", "an artifact hash does not match the statement")
-    # finding 4: the evidence must equal the policy (only when the caller names the required set)
     checks = statement["checks"]
     if not checks:
         raise Refusal("E_UNRUN_PASS", "a PASS receipt names no check")
@@ -212,13 +205,11 @@ def verify_statement(
 def decide(statement: dict, config: Config, policy: Policy) -> str:
     """The verdict, from what ran. Rule 8: formal success alone is NOT_EVALUATED, never PASS."""
     if config.release_app_id is None:
-        # rule 5: unset means refuse, not skip
         raise Refusal("E_APP_UNSET")
     for check in statement["checks"]:
         if int(check["exit_code"]) != 0:
             raise Refusal("E_TEST_FAILED", f"check {check['id']!r} exited {check['exit_code']}")
     if policy.formal_required and statement["formal"] != "VERIFIED":
-        # only demanded where the policy maps a formal check (rule 8, finding 1)
         raise Refusal("E_FORMAL_ONLY", f"formal is {statement['formal']!r}, not VERIFIED")
     return "PASS"
 

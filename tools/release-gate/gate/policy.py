@@ -24,10 +24,7 @@ from .errors import Refusal
 class Check:
     id: str
     command: tuple[str, ...]
-    # the names that must appear in the collected test list; an empty tuple means "any count > 0"
     expects: tuple[str, ...] = ()
-    # a formal check is one whose PASS also requires the signed attestation to verify. Formal success
-    # is demanded ONLY where the policy maps a formal check (rule 8), never as a blanket default.
     formal: bool = False
 
 
@@ -41,7 +38,6 @@ class Config:
     policy_path: str
     protected_paths: tuple[str, ...]
     receipts_ref: str
-    # rule 5: only these people may approve a protected change (compared without case)
     trusted_reviewers: tuple[str, ...] = ()
 
 
@@ -49,7 +45,6 @@ class Config:
 class Policy:
     version: int
     checks: dict[str, Check]
-    # ordered (glob, [check id]); first match wins so a narrow rule can sit above a broad one
     mapping: tuple[tuple[str, tuple[str, ...]], ...]
     blob_sha256: str
 
@@ -73,7 +68,6 @@ def _glob_to_regex(pattern: str) -> re.Pattern[str]:
             if pattern[i : i + 2] == "**":
                 out.append(".*")
                 i += 2
-                # swallow a following slash so "a/**" also matches "a"
                 if pattern[i : i + 1] == "/":
                     i += 1
                 continue
@@ -96,9 +90,6 @@ def load_config(text: str) -> Config:
     if app_id is not None and not isinstance(app_id, int):
         raise Refusal("E_APP_MISMATCH", "release_app_id must be an integer or null")
     signer_sha = str(data.get("signer_sha", ""))
-    # a present signer_sha must be a full 40-character commit; a placeholder or a short ref is refused
-    # here, before it can reach the signer pin (findings 1 and 3, Riemann). Empty is allowed at load:
-    # PR #13 ships no caller, and the follow-up PR sets the pin and signer_sha to one on-main commit.
     if signer_sha and not re.fullmatch(r"[0-9a-fA-F]{40}", signer_sha):
         raise Refusal("E_SIGNER_SHA", "signer_sha is not a 40-character hex commit")
     return Config(
@@ -171,7 +162,6 @@ def coverage(policy: Policy, paths: list[str]) -> set[str]:
     if unmapped:
         raise Refusal("E_PATH_UNMAPPED", ", ".join(sorted(unmapped)[:5]))
     if not required:
-        # no changed paths at all: nothing to run, and nothing may be claimed
         raise Refusal("E_ZERO_TESTS", "no changed path requires a check")
     return required
 

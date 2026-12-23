@@ -96,10 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     approval = None
     if isinstance(reviews_raw, list):
         latest = latest_review_per_user(reviews_raw)
-        # the approval only matters if a protected path changed; evaluate asks for it then
         approval = next((r for r in latest if str(r.get("state", "")) == "APPROVED"), None)
         if approval is None and latest:
-            approval = latest[0]  # a non-approved latest review is refused with E_NOT_APPROVED
+            approval = latest[0]
     authors = [x for x in a.commit_authors.split(",") if x]
     verdict = "FAIL"
     try:

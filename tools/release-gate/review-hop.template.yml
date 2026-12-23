@@ -1,9 +1,3 @@
-# Step 1 of the review hop. Copy to .github/workflows/release-gate-review.yml in the follow-up PR.
-#
-# It runs from the pull request's merge ref (the PR's own copy of this file), so it holds NO
-# permissions and NO secrets and does nothing but finish. That completion is what makes the
-# default-branch workflow_run workflow (review-dispatch.template.yml) run. Nothing this step could
-# pass is trusted: step 2 re-derives the pull request, head, base and author from the API.
 name: release-gate-review
 
 on:

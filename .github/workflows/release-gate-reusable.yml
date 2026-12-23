@@ -1,15 +1,3 @@
-# The protected release gate, as a reusable workflow. The caller (.github/workflows/release-gate.yml)
-# pins THIS file by full commit SHA, so the shell cannot be swapped by a pull request.
-#
-# Four jobs. No job both runs pull-request code and holds a secret or a write token.
-#   plan    - contents: read  - reads the trusted policy from the base revision and maps every path
-#   test    - contents: read  - runs only the mapped commands; no secrets, no write, no shared cache
-#   sign    - id-token + attestations: write (public repos only) - builds the statement, signs it
-#   publish - environment release-gate - re-verifies, writes the receipt, posts release-verdict
-#
-# PR #13 fixes: run the gate as a module (`python3 -m gate.gate`); `python3 -P` in the mapped commands;
-# restore the base's test harness; mint the App token per run from the App private key (installation
-# tokens expire after 1 hour) instead of a stored RELEASE_APP_TOKEN.
 name: release-gate-reusable
 
 on:
@@ -33,10 +21,10 @@ jobs:
       protected: ${{ steps.plan.outputs.protected }}
     steps:
       - name: Check out the TRUSTED base revision (the policy lives here)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { ref: ${{ inputs.base_sha }}, fetch-depth: 0, path: trusted }
       - name: Check out the head (data only, never executed in this job)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { ref: ${{ inputs.head_sha }}, fetch-depth: 0, path: head }
       - name: Install pytest (pinned)
         run: python3 -m pip install --user 'pytest==8.3.4'
@@ -56,14 +44,13 @@ jobs:
   test:
     needs: plan
     runs-on: ubuntu-latest
-    # Runs pull-request code: no secrets, no write token, no shared cache, GitHub-hosted only.
     permissions: { contents: read }
     steps:
       - name: Check out the head (the code under test)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { ref: ${{ inputs.head_sha }}, path: head }
       - name: Check out the TRUSTED base (its test harness and pytest config win)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { ref: ${{ inputs.base_sha }}, path: trusted }
       - name: Install pytest (pinned)
         run: python3 -m pip install --user 'pytest==8.3.4'
@@ -74,22 +61,21 @@ jobs:
             --base "${{ inputs.base_sha }}" --head "${{ inputs.head_sha }}" \
             --out "$RUNNER_TEMP/checks.json"
       - name: Upload what ran
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: gate-checks, path: ${{ runner.temp }}/checks.json, if-no-files-found: error }
 
   sign:
     needs: [plan, test]
     runs-on: ubuntu-latest
-    # Public repos only: private repos skip the signature by trusted policy (rule 12). No head checkout.
     permissions: { contents: read, id-token: write, attestations: write }
     steps:
       - name: Check out the TRUSTED base revision (this is what runs)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { ref: ${{ inputs.base_sha }}, path: trusted }
       - name: Install pytest (pinned)
         run: python3 -m pip install --user 'pytest==8.3.4'
       - name: Download the checks the test job recorded
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { name: gate-checks, path: checks }
       - name: Build the statement from what ran
         working-directory: trusted/tools/release-gate
@@ -110,7 +96,7 @@ jobs:
             --out "$RUNNER_TEMP/statement.json"
       - name: Sign the statement (public repos only; keyless Sigstore)
         if: inputs.is_public
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v2, as pinned on main
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/statement.json
           predicate-type: https://openbot.dev/verification-evidence/v2
@@ -125,7 +111,7 @@ jobs:
           d = json.load(open(p)); d["formal"] = "VERIFIED"; json.dump(d, open(p, "w"), indent=2, sort_keys=True)
           PY
       - name: Upload the statement
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with: { name: gate-statement, path: ${{ runner.temp }}/statement.json, if-no-files-found: error }
 
   publish:
@@ -135,7 +121,7 @@ jobs:
     permissions: { contents: write, checks: write, pull-requests: read }
     steps:
       - name: Check out the TRUSTED base revision (full history for the FAIL walk)
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with: { ref: ${{ inputs.base_sha }}, fetch-depth: 0, path: trusted }
       - name: Install pytest (pinned)
         run: python3 -m pip install --user 'pytest==8.3.4'
@@ -145,9 +131,7 @@ jobs:
           git -C "$GITHUB_WORKSPACE/trusted" fetch --no-tags origin \
             "+refs/heads/verification-receipts:refs/heads/verification-receipts" || true
       - name: Mint a release App token from the App private key (expires in 1 hour)
-        # actions/create-github-app-token v3.5.0, pinned by full commit SHA. v3 keeps `app-id` (now
-        # deprecated in favour of `client-id`) and `private-key`; both are still valid inputs.
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
         id: app
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
@@ -156,7 +140,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: read
       - name: Download the statement
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: { name: gate-statement, path: statement }
       - name: Read reviews, commit authors, and the certificate (live)
         working-directory: trusted
