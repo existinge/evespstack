@@ -27,7 +27,6 @@ from gate import receipt  # noqa: E402
 from gate.errors import EXIT_OK, Refusal  # noqa: E402
 from gate.gate import evaluate, load_trusted  # noqa: E402
 
-FALLBACK_CITATION = "tools/release-gate/policy.json"
 UNLINKED = "?"
 
 
@@ -84,6 +83,23 @@ def write_receipt(
     return path
 
 
+def write_pass_receipt(
+    repo: str, head: str, artifacts: str, statement: str | Path, out_dir: Path, notes: str,
+) -> str:
+    """Write the derived PASS receipt, or return E_NO_RECEIPT when no mapped test line can be cited.
+
+    A receipt that cannot cite a mapped test line is not written; the caller then refuses the verdict
+    (finding B19), so the workflow never reports success with an empty receipt folder.
+    """
+    try:
+        proof = receipt.proof_from_tests(repo, head, test_names_in_statement(statement))
+        write_receipt(repo, head, "PASS", "release-gate", artifacts, out_dir, proof, notes)
+        return ""
+    except Refusal as refusal:
+        print(f"publish: no derived receipt written: {refusal}", file=sys.stderr)
+        return "E_NO_RECEIPT"
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo", required=True, help="a checkout of the trusted base (a folder)")
@@ -132,13 +148,10 @@ def main(argv: list[str] | None = None) -> int:
     else:
         print(f"publish: release-verdict = {verdict} for {a.head[:12]}")
         if a.receipt_out:
-            try:
-                proof = receipt.proof_from_tests(a.repo, a.head, test_names_in_statement(a.statement),
-                                                 FALLBACK_CITATION)
-                write_receipt(config.repo, a.head, "PASS", "release-gate", artifacts, a.receipt_out,
-                              proof, notes)
-            except Refusal as refusal:
-                print(f"publish: no derived receipt written: {refusal}", file=sys.stderr)
+            failed = write_pass_receipt(a.repo, a.head, artifacts, a.statement, a.receipt_out, notes)
+            if failed:
+                verdict = "FAIL"
+                refusal_name = failed
     if a.verdict_out:
         a.verdict_out.write_text(json.dumps({"verdict": verdict, "refusal": refusal_name,
                                              "artifacts_sha256": artifacts}, indent=2) + "\n", encoding="utf-8")

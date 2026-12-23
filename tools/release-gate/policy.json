@@ -2,12 +2,12 @@
   "version": 1,
   "checks": {
     "release-gate-tests": {
-      "command": ["python3", "-P", "-m", "pytest", "-q", "-rA", "-c", "tools/release-gate/pytest.ini", "--confcutdir=tools/release-gate/tests", "tools/release-gate/tests"],
+      "command": ["python3", "-P", "-m", "pytest", "-q", "-rA", "--rootdir=.", "-c", "tools/release-gate/pytest.ini", "--confcutdir=tools/release-gate/tests", "tools/release-gate/tests"],
       "expects": ["test_gate.py", "test_jobs.py"],
       "formal": true
     },
     "verification-gate-tests": {
-      "command": ["python3", "-P", "-m", "pytest", "-q", "-rA", "-c", "tools/release-gate/pytest.ini", "--confcutdir=tools/verification-gate/tests", "tools/verification-gate/tests"]
+      "command": ["python3", "-P", "-m", "pytest", "-q", "-rA", "--rootdir=.", "-c", "tools/release-gate/pytest.ini", "--confcutdir=tools/verification-gate/tests", "tools/verification-gate/tests"]
     }
   },
   "map": {
