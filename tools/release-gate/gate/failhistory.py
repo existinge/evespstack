@@ -26,10 +26,10 @@ SHORT_REF = "refs/heads/verification-receipts"
 @dataclass(frozen=True)
 class Verdict:
     commit: str
-    artifacts_sha256: str  # the live key (rule 6); empty when the record predates the field
-    verdict: str  # "PASS" or "FAIL"
+    artifacts_sha256: str
+    verdict: str
     method: str
-    path: str  # where on the branch it was found, for the log line
+    path: str
 
 
 def _git(repo: str, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -44,7 +44,6 @@ def resolve_ref(repo: str, ref: str) -> str:
     """
     if _git(repo, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
         return ref
-    # a workflow checkout only has refs/remotes/origin/<branch>; fetch the full ref first
     short = ref[len("refs/heads/") :] if ref.startswith("refs/heads/") else ref
     _git(repo, "fetch", "--no-tags", "origin", f"+{ref}:{ref}")
     if _git(repo, "rev-parse", "--verify", "--quiet", ref).returncode == 0:
@@ -77,7 +76,6 @@ def _parse(text: str, path: str) -> Verdict | None:
     verdict = data.get("verdict")
     if not isinstance(commit, str) or verdict not in ("PASS", "FAIL"):
         return None
-    # the live key is artifacts_sha256; `tree` is read only as a legacy fallback
     artifacts = data.get("artifacts_sha256")
     if not isinstance(artifacts, str):
         tree = data.get("tree")
@@ -93,7 +91,6 @@ def history(repo: str, ref: str) -> list[Verdict]:
     verdicts: list[Verdict] = []
     by_path: dict[str, Verdict] = {}
     for commit in commits:
-        # read the whole tree of this commit, so a FAIL is found at any depth
         out = _git(repo, "ls-tree", "-r", "--name-only", commit)
         paths = [p for p in out.stdout.decode("utf-8", "replace").splitlines() if p.endswith(".json")]
         for path in paths:
@@ -102,7 +99,6 @@ def history(repo: str, ref: str) -> list[Verdict]:
                 continue
             parsed = _parse(text, path)
             if parsed is not None:
-                # dedupe on commit+artifact: the same record seen from several commits is one verdict
                 by_path[f"{parsed.commit}:{parsed.artifacts_sha256}:{parsed.verdict}"] = parsed
     verdicts = list(by_path.values())
     return verdicts

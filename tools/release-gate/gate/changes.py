@@ -11,7 +11,6 @@ from dataclasses import dataclass
 
 from .errors import Refusal
 
-# git file modes we care about
 MODE_SYMLINK = "120000"
 MODE_SUBMODULE = "160000"
 MODE_TREE = "040000"
@@ -19,12 +18,12 @@ MODE_TREE = "040000"
 
 @dataclass(frozen=True)
 class Change:
-    status: str  # A, M, D, R, C, T
-    path: str  # the head-side path (or the only path)
-    old_path: str | None  # the base-side path, for a rename or copy
+    status: str
+    path: str
+    old_path: str | None
     src_mode: str
     dst_mode: str
-    score: str | None  # rename/copy similarity, e.g. "100"
+    score: str | None
 
     @property
     def kind(self) -> str:
@@ -57,7 +56,6 @@ def _git(repo: str, *args: str) -> bytes:
 def changed_paths(repo: str, base: str, head: str) -> list[Change]:
     """Raw diff between two commits, with every awkward case preserved."""
     out = _git(repo, "diff", "--raw", "-z", "--find-renames", "--find-copies", base, head)
-    # records are NUL-separated: ":<srcmode> <dstmode> <srcsha> <dstsha> <status>[score]"
     fields = out.split(b"\0")
     changes: list[Change] = []
     i = 0

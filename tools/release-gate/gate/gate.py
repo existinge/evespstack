@@ -28,8 +28,6 @@ from .policy import Config, Policy, coverage, load_config, load_policy, protecte
 
 _PYTEST_COLLECTED = re.compile(r"(\d+)\s+passed")
 
-# The test harness a PR must not be able to rewrite for its own run (finding 2): tests, the pytest
-# conftest, and any pytest configuration are taken from the BASE, whatever the head says.
 HARNESS_PATHS = (
     "tools/release-gate/tests",
     "tools/release-gate/conftest.py",
@@ -83,7 +81,6 @@ def restore_test_harness(repo: str, base: str, workdir: str | None = None) -> li
         exists = subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{base}:{path}"], capture_output=True)
         if exists.returncode != 0:
             continue
-        # copy the base blob over the head working tree, so the run sees the base's harness
         proc = subprocess.run(["git", "-C", repo, "show", f"{base}:{path}"], capture_output=True)
         if proc.returncode != 0:
             continue
@@ -159,18 +156,17 @@ def evaluate(
     """Job `publish`: re-verify everything against the current head, then decide (rules 1-8)."""
     config, policy = load_trusted(repo, base)
     if config.release_app_id is None:
-        raise Refusal("E_APP_UNSET")  # rule 5: refuse, never skip
+        raise Refusal("E_APP_UNSET")
     merge_base = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", base, head], capture_output=True)
     if merge_base.returncode != 0:
         raise Refusal("E_HEAD_NOT_FRESH", "the head does not contain the base")
     head_tree = subprocess.run(["git", "-C", repo, "rev-parse", f"{head}^{{tree}}"], capture_output=True).stdout.decode().strip()
-    verify_signer_flag = cert.get("_verified_attestation", True)  # publish sets this only after a real verify
+    verify_signer_flag = cert.get("_verified_attestation", True)
     if verify_signer_flag:
         receipt.verify_signer(cert, config)
     else:
         raise Refusal("E_SIGNER_MISMATCH", "the attestation was not verified")
     statement = receipt.parse_statement(statement_text)
-    # the required checks come from the policy + the changed paths, never from the evidence
     plan_info = plan(repo, base, head)
     receipt.verify_statement(
         statement, config=config, policy=policy, expected_head=head, expected_tree=head_tree,
@@ -178,7 +174,6 @@ def evaluate(
         required_checks=set(plan_info["required"]),
         expected_pr=expected_pr, expected_run_id=expected_run_id, expected_run_attempt=expected_run_attempt,
     )
-    # FAIL is permanent, over the whole history of the receipts branch (rule 6, row N7)
     failhistory.refuse_if_failed(repo, config.receipts_ref, statement["head_sha"], head_tree)
     if plan_info["protected"]:
         if approval is None:
