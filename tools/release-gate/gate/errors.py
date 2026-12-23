@@ -45,10 +45,11 @@ CODES: dict[str, RefusalCode] = {
         RefusalCode("E_APPROVAL_MISSING", 32, "N5", "a protected path changed with no independent approval"),
         RefusalCode("E_UNRUN_PASS", 25, "N9", "a PASS receipt with no bound run"),
         RefusalCode("E_TEST_FAILED", 29, "N3", "a mapped test failed"),
-        RefusalCode("E_FORMAL_ONLY", 33, "N8", "formal success alone is NOT_EVALUATED, not PASS"),
+        RefusalCode("E_SIGNATURE_REQUIRED", 33, "N8", "a mapped check needs a signed statement; signed alone is NOT_EVALUATED, not PASS"),
         RefusalCode("E_EVIDENCE_MISMATCH", 35, "N2", "the recorded checks are not the policy's checks"),
         RefusalCode("E_RUN_MISMATCH", 36, "N2", "the evidence is for another PR, run or attempt"),
         RefusalCode("E_NOT_APPROVED", 37, "N11", "the latest review is not an APPROVED review by a trusted user"),
+        RefusalCode("E_TRUSTED_UNSET", 38, "N11", "no trusted reviewer list is configured; refusing, not skipping"),
     )
 }
 

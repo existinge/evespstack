@@ -3,13 +3,17 @@
 Adapted from PR #12's ``tools/verification-gate/gate/machine_receipt.py`` at head ``dbac7675``: its
 hash, tree, runner and FAIL refusals passed the attack lab, so the shape is reused. The changes are the
 point: the signer pin, repository and release App id come from the **trusted policy**, every bound
-field is required, and the evidence must EQUAL the policy (Riemann's PR #13 finding 4).
+field is required, and the evidence must EQUAL the policy.
 
-PR #13 finding 1, fixed here:
-  * the real Sigstore certificate names ``buildSignerURI`` and ``buildSignerDigest``, not
-    ``buildSignerWorkflow``/``buildSignerRef``; both spellings are read;
-  * ``formal`` is demanded only where the policy maps a formal check, and it may be ``VERIFIED`` only
-    when the sign job actually signed.
+PR #13 second-version findings fixed here:
+  * the signer may be pinned by full commit, so ``buildSignerURI`` can end ``@<commit>`` (finding 1/A4);
+  * a real ``gh attestation verify --format json`` is a LIST; the certificate is read from
+    ``[0].verificationResult.signature.certificate`` (finding 1/A9);
+  * ``artifacts_sha256`` is the SHA-256 of ``git ls-tree -r --full-tree``, the same definition the
+    existing verification gate uses (finding 2);
+  * an empty ``trusted_reviewers`` list must refuse (finding 3);
+  * the statement field is ``signed`` (values ``SIGNED``/``NOT_RUN``/``UNAVAILABLE``): it only records
+    that the statement was signed, so it no longer claims a formal-model result (finding 7).
 
 Credit: the machine-receipt bridge, PR #12 ``dbac7675``.
 """
@@ -17,7 +21,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
+import subprocess
 from dataclasses import asdict, dataclass
+from pathlib import Path
 
 from .errors import Refusal
 from .policy import Config, Policy
@@ -27,8 +34,10 @@ PREDICATE_TYPE = "https://openbot.dev/verification-evidence/v2"
 
 BOUND_FIELDS = (
     "schema", "repo", "pr_number", "head_sha", "head_tree", "base_sha", "signer_sha", "runner_sha",
-    "policy_blob_sha256", "run_id", "run_attempt", "checks", "artifacts", "formal", "release_verdict",
+    "policy_blob_sha256", "run_id", "run_attempt", "checks", "artifacts", "signed", "release_verdict",
 )
+
+_HEX40 = re.compile(r"^[0-9a-fA-F]{40}$")
 
 
 @dataclass(frozen=True)
@@ -56,7 +65,7 @@ class Statement:
     run_attempt: int
     checks: tuple[CheckResult, ...]
     artifacts: dict[str, str]
-    formal: str
+    signed: str
     release_verdict: str
 
     def to_json(self) -> str:
@@ -71,6 +80,19 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def artifacts_sha256(repo: str | Path, sha: str) -> str:
+    """SHA-256 over ``git ls-tree -r --full-tree`` for *sha*.
+
+    This is the SAME definition the existing ``tools/verification-gate/gate/core.py`` uses, so a FAIL
+    recorded by either gate is visible to the other, and an empty commit that keeps the same files keeps
+    the same hash (finding 2). It is NOT the commit id and NOT the git tree id.
+    """
+    proc = subprocess.run(["git", "-C", str(repo), "ls-tree", "-r", "--full-tree", sha], capture_output=True)
+    if proc.returncode != 0:
+        raise Refusal("E_NO_RECEIPT", f"cannot read the tree of {sha[:12]}")
+    return hashlib.sha256(proc.stdout).hexdigest()
+
+
 def artifact_hashes(items: dict[str, bytes]) -> dict[str, str]:
     return {path: sha256_bytes(blob) for path, blob in sorted(items.items())}
 
@@ -78,6 +100,28 @@ def artifact_hashes(items: dict[str, bytes]) -> dict[str, str]:
 def policy_blob_sha256(text: str) -> str:
     return sha256_bytes(text.encode())
 
+
+def certificate_from(data: object) -> dict:
+    """Return the flat certificate fields from either shape ``gh`` produces.
+
+    ``gh attestation verify --format json`` writes a LIST whose entries carry
+    ``verificationResult.signature.certificate`` (finding 1/A9). The simulated control passes the flat
+    dict directly, so both are accepted.
+    """
+    if isinstance(data, list):
+        for entry in data:
+            if isinstance(entry, dict):
+                cert = (entry.get("verificationResult") or {}).get("signature", {}).get("certificate")
+                if isinstance(cert, dict):
+                    return cert
+        return {}
+    if isinstance(data, dict):
+        vr = data.get("verificationResult")
+        if isinstance(vr, dict):
+            cert = (vr.get("signature") or {}).get("certificate")
+            if isinstance(cert, dict):
+                return cert
+    return data if isinstance(data, dict) else {}
 
 
 def parse_statement(text: str) -> dict:
@@ -98,16 +142,11 @@ def parse_statement(text: str) -> dict:
 
 
 def _signer_from_certificate(cert: dict, config: Config) -> tuple[str, str, str]:
-    """Read (workflow, ref, digest) from either the bridge fields or the real Sigstore certificate.
-
-    The real certificate (``gh attestation verify --format json``) carries ``buildSignerURI`` (a URL
-    ending ``/.github/workflows/x.yml@refs/heads/main``) and ``buildSignerDigest``. The bridge fields
-    ``buildSignerWorkflow``/``buildSignerRef`` are still accepted for the simulated control.
-    """
-    workflow = cert.get("buildSignerWorkflow") or ""
-    ref = cert.get("buildSignerRef") or ""
-    digest = cert.get("buildSignerDigest") or cert.get("signer_digest") or ""
-    uri = cert.get("buildSignerURI") or ""
+    """Read (workflow, ref, digest) from either the bridge fields or the real Sigstore certificate."""
+    workflow = cert.get("buildSignerWorkflow") or cert.get("githubWorkflowName") or ""
+    ref = cert.get("buildSignerRef") or cert.get("githubWorkflowRef") or ""
+    digest = cert.get("buildSignerDigest") or cert.get("githubWorkflowSHA") or cert.get("signer_digest") or ""
+    uri = cert.get("buildSignerURI") or cert.get("buildConfigURI") or ""
     if uri:
         left, _, uri_ref = uri.partition("@")
         if uri_ref:
@@ -118,18 +157,27 @@ def _signer_from_certificate(cert: dict, config: Config) -> tuple[str, str, str]
 
 
 def verify_signer(cert: dict, config: Config) -> None:
-    """Rule 1 and row N4: the pinned signer, on a protected ref, at the pinned digest."""
+    """Rule 1 and row N4: the pinned signer, at the pinned digest.
+
+    The reusable workflow may be pinned by full commit (finding 1/A4), so a signer URI that ends
+    ``@<signer_sha>`` is accepted, provided the digest is exactly that commit. A ``refs/pull/...`` merge
+    ref is still refused, and a protected-branch ref must match when one is used.
+    """
     workflow, ref, digest = _signer_from_certificate(cert, config)
     if workflow != config.reusable_workflow:
         raise Refusal("E_SIGNER_MISMATCH", f"{workflow!r} is not the pinned reusable workflow")
-    if ref.startswith("refs/pull/"):
-        raise Refusal("E_SIGNER_BRANCH", f"signed from the pull-request merge ref {ref!r}")
-    if not ref.startswith("refs/heads/"):
-        raise Refusal("E_SIGNER_BRANCH", f"signed from {ref!r}, not a protected branch")
-    if ref[len("refs/heads/") :] not in ("main", "master"):
-        raise Refusal("E_SIGNER_BRANCH", f"signed from branch {ref!r}, not the default branch")
     if not config.signer_sha:
         raise Refusal("E_SIGNER_SHA", "the trusted policy pins no signer revision")
+    if ref.startswith("refs/pull/"):
+        raise Refusal("E_SIGNER_BRANCH", f"signed from the pull-request merge ref {ref!r}")
+    if ref.startswith("refs/heads/"):
+        if ref[len("refs/heads/") :] not in ("main", "master"):
+            raise Refusal("E_SIGNER_BRANCH", f"signed from branch {ref!r}, not the default branch")
+    elif _HEX40.match(ref):
+        if ref.lower() != config.signer_sha.lower():
+            raise Refusal("E_SIGNER_SHA", f"the signer commit {ref[:12]} is not the pinned {config.signer_sha[:12]}")
+    else:
+        raise Refusal("E_SIGNER_BRANCH", f"signed from {ref!r}, not the default branch or the pinned commit")
     if digest != config.signer_sha:
         raise Refusal("E_SIGNER_SHA", f"signer digest {digest[:12]} is not the pinned {config.signer_sha[:12]}")
 
@@ -149,11 +197,7 @@ def verify_statement(
     expected_run_id: int | None = None,
     expected_run_attempt: int | None = None,
 ) -> None:
-    """Every binding, in one place. Any mismatch is a refusal with its own code (rows N2/N4).
-
-    Finding 4: the recorded checks must EQUAL the policy's - same ids, same commands - each must carry
-    the policy's expected test names, and the PR number, run id and attempt must match this run.
-    """
+    """Every binding, in one place. Any mismatch is a refusal with its own code."""
     if statement["repo"] != config.repo:
         raise Refusal("E_STATEMENT_FOREIGN", f"{statement['repo']} is not {config.repo}")
     if statement["head_sha"] != expected_head:
@@ -203,14 +247,14 @@ def verify_statement(
 
 
 def decide(statement: dict, config: Config, policy: Policy) -> str:
-    """The verdict, from what ran. Rule 8: formal success alone is NOT_EVALUATED, never PASS."""
+    """The verdict, from what ran. Formal success alone is NOT_EVALUATED, never PASS."""
     if config.release_app_id is None:
         raise Refusal("E_APP_UNSET")
     for check in statement["checks"]:
         if int(check["exit_code"]) != 0:
             raise Refusal("E_TEST_FAILED", f"check {check['id']!r} exited {check['exit_code']}")
-    if policy.formal_required and statement["formal"] != "VERIFIED":
-        raise Refusal("E_FORMAL_ONLY", f"formal is {statement['formal']!r}, not VERIFIED")
+    if policy.formal_required and statement["signed"] != "SIGNED":
+        raise Refusal("E_SIGNATURE_REQUIRED", f"signed is {statement['signed']!r}, not SIGNED")
     return "PASS"
 
 
@@ -222,23 +266,27 @@ def approval_is_independent(
     head_sha: str,
     trusted_reviewers: tuple[str, ...],
 ) -> None:
-    """Rule 5 and row N11: a real APPROVED review, by a trusted USER, not an author, on this head.
+    """Rule 5: a real APPROVED review, by a trusted USER, not an author, on this head.
 
-    Finding 5: a CHANGES_REQUESTED review, a comment from a bot, or the author in different capitals
-    must NOT count. The caller passes the LATEST review per person, so a later CHANGES_REQUESTED
-    overrides an earlier approval.
+    Reads GitHub's real review shape (``user.login``, ``user.type``, ``commit_id``) and the flat shape.
+    An empty reviewer list refuses (finding 3): one forgotten setting must not open the protected paths.
     """
-    login = str(approval.get("login", ""))
+    if not trusted_reviewers:
+        raise Refusal("E_TRUSTED_UNSET", "no trusted reviewer list is configured; refusing, not skipping")
+    user = approval.get("user") if isinstance(approval.get("user"), dict) else {}
+    login = str(approval.get("login") or user.get("login") or "")
     lower = login.lower()
     if str(approval.get("state", "")) != "APPROVED":
-        raise Refusal("E_NOT_APPROVED", f"latest review by {login!r} is {approval.get('state')!r}")
-    if str(approval.get("type", "")) != "User":
-        raise Refusal("E_NOT_APPROVED", f"{login!r} is a {approval.get('type')!r}, not a person")
-    if trusted_reviewers and lower not in {t.lower() for t in trusted_reviewers}:
+        raise Refusal("E_NOT_APPROVED", f"the latest review by {login!r} is {approval.get('state')!r}")
+    reviewer_type = str(approval.get("type") or user.get("type") or "")
+    if reviewer_type != "User":
+        raise Refusal("E_NOT_APPROVED", f"{login!r} is a {reviewer_type!r}, not a person")
+    if lower not in {t.lower() for t in trusted_reviewers}:
         raise Refusal("E_NOT_APPROVED", f"{login!r} is not on the trusted reviewer list")
     if lower == pr_author.lower() or lower in {a.lower() for a in commit_authors}:
         raise Refusal("E_APPROVAL_SELF", f"{login!r} is the author")
-    if approval.get("sha") != head_sha:
+    sha = approval.get("sha") or approval.get("commit_id")
+    if sha != head_sha:
         raise Refusal("E_APPROVAL_STALE", "the approval sits on an older head")
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -69,37 +70,56 @@ def render_caller(template_text: str, signer_sha: str, config_text: str) -> tupl
     return rendered, config
 
 
-def restore_test_harness(repo: str, base: str, workdir: str | None = None) -> list[str]:
-    """Overlay the base's test harness onto the head working tree before the test job runs.
+def harness_paths(policy: Policy | None, check_ids: list[str] | None) -> list[str]:
+    """Every path a mapped check reads its tests or pytest config from, plus the known config files."""
+    paths = set(HARNESS_PATHS)
+    if policy is not None:
+        for cid in check_ids or ():
+            for arg in policy.checks[cid].command:
+                if arg.startswith("tools/") and "/" in arg:
+                    paths.add(arg.rstrip("/"))
+    return sorted(paths)
 
-    A PR could rewrite its own tests to pass; taking tests, conftest and pytest config from the base
-    closes that (finding 2). Returns the paths actually restored.
+
+def restore_test_harness(
+    repo: str, base: str, policy: Policy | None = None, check_ids: list[str] | None = None,
+    workdir: str | None = None,
+) -> list[str]:
+    """Delete then restore the base's test harness onto the head working tree before the test job runs.
+
+    A PR could rewrite its own tests to pass; a nested conftest that relabels failures as passes is the
+    real attack (finding 4). So the head's copy of every harness path is DELETED first, removing files
+    the PR added, then the base's copy is restored. Returns the paths actually restored.
     """
-    target = workdir or repo
+    target = Path(workdir or repo)
+    paths = harness_paths(policy, check_ids)
+    for rel in paths:
+        p = target / rel
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+        elif p.exists():
+            p.unlink()
     restored: list[str] = []
-    for path in HARNESS_PATHS:
-        exists = subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{base}:{path}"], capture_output=True)
-        if exists.returncode != 0:
+    for rel in paths:
+        kind = subprocess.run(["git", "-C", repo, "cat-file", "-t", f"{base}:{rel}"], capture_output=True)
+        if kind.returncode != 0:
             continue
-        proc = subprocess.run(["git", "-C", repo, "show", f"{base}:{path}"], capture_output=True)
-        if proc.returncode != 0:
-            continue
-        dest = Path(target) / path
-        if path.endswith((".py", ".ini", ".toml", ".cfg")):
+        if kind.stdout.decode().strip() == "blob":
+            blob = subprocess.run(["git", "-C", repo, "show", f"{base}:{rel}"], capture_output=True)
+            dest = target / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(proc.stdout)
-            restored.append(path)
+            dest.write_bytes(blob.stdout)
+            restored.append(rel)
         else:
-            dest.mkdir(parents=True, exist_ok=True)
-            ls = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", f"{base}:{path}"],
+            ls = subprocess.run(["git", "-C", repo, "ls-tree", "-r", "--name-only", f"{base}:{rel}"],
                                 capture_output=True)
-            for rel in ls.stdout.decode("utf-8", "replace").splitlines():
-                blob = subprocess.run(["git", "-C", repo, "show", f"{base}:{rel}"], capture_output=True)
+            for sub in ls.stdout.decode("utf-8", "replace").splitlines():
+                blob = subprocess.run(["git", "-C", repo, "show", f"{base}:{rel}/{sub}"], capture_output=True)
                 if blob.returncode == 0:
-                    d = Path(target) / rel
+                    d = target / rel / sub
                     d.parent.mkdir(parents=True, exist_ok=True)
                     d.write_bytes(blob.stdout)
-                    restored.append(rel)
+                    restored.append(f"{rel}/{sub}")
     return restored
 
 
@@ -129,7 +149,7 @@ def run_mapped(repo: str, policy: Policy, check_ids: list[str]) -> tuple[receipt
             collected = sum(int(n) for n in _PYTEST_COLLECTED.findall(out))
         else:
             collected = len([ln for ln in out.splitlines() if re.match(r"^\S+::\S+", ln)])
-        names = tuple(sorted({ln.split("::")[0] for ln in out.splitlines() if "::" in ln}))
+        names = tuple(sorted({ln.split("::")[0].split()[-1] for ln in out.splitlines() if "::" in ln}))
         results.append(receipt.CheckResult(
             id=cid, command=check.command, exit_code=proc.returncode, collected=collected,
             names=names, artifact_sha256=receipt.sha256_bytes(out.encode()),
@@ -168,13 +188,14 @@ def evaluate(
         raise Refusal("E_SIGNER_MISMATCH", "the attestation was not verified")
     statement = receipt.parse_statement(statement_text)
     plan_info = plan(repo, base, head)
+    head_artifacts = receipt.artifacts_sha256(repo, head)
     receipt.verify_statement(
         statement, config=config, policy=policy, expected_head=head, expected_tree=head_tree,
         expected_base=base, expected_runner=base, artifacts=artifacts,
         required_checks=set(plan_info["required"]),
         expected_pr=expected_pr, expected_run_id=expected_run_id, expected_run_attempt=expected_run_attempt,
     )
-    failhistory.refuse_if_failed(repo, config.receipts_ref, statement["head_sha"], head_tree)
+    failhistory.refuse_if_failed(repo, config.receipts_ref, statement["head_sha"], head_artifacts)
     if plan_info["protected"]:
         if approval is None:
             raise Refusal("E_APPROVAL_MISSING", ", ".join(plan_info["protected"][:3]))
@@ -213,7 +234,7 @@ def _cli(argv: list[str] | None = None) -> int:
         elif args.cmd == "test":
             config, policy = load_trusted(args.repo, args.base)
             info = plan(args.repo, args.base, args.head)
-            restore_test_harness(args.repo, args.base)
+            restore_test_harness(args.repo, args.base, policy, info["required"])
             results = run_mapped(args.repo, policy, info["required"])
             text = json.dumps([r.__dict__ for r in results], indent=2)
             if args.out:
