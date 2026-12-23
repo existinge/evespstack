@@ -2,7 +2,11 @@
 """Build the statement from what the `test` job recorded (job `sign`).
 
 The statement binds: repo, PR, head SHA, head tree, base SHA, signer SHA (from trusted policy), runner
-SHA, policy blob hash, run id and attempt, each check's id/command/exit code/artifact hash. Rule 2.
+SHA, policy blob hash, run id and attempt, each check's id/command/exit code/names/artifact hash.
+
+PR #13 finding 1: ``formal`` is NOT hardcoded. It is ``VERIFIED`` only when the sign job actually
+produced a signed attestation (``--formal verified``); otherwise ``NOT_RUN``. The gate's ``decide``
+demands ``VERIFIED`` only where the policy maps a formal check.
 """
 from __future__ import annotations
 
@@ -29,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--run-attempt", required=True, type=int)
     p.add_argument("--checks", required=True, type=Path)
     p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--formal", choices=["verified", "not-run", "unavailable"], default="not-run")
     a = p.parse_args(argv)
     try:
         config = load_config(read_base_file(a.repo, a.base, "tools/release-gate/config/release-gate.json"))
@@ -38,40 +43,30 @@ def main(argv: list[str] | None = None) -> int:
         checks_raw = json.loads(a.checks.read_text(encoding="utf-8"))
         checks = tuple(
             receipt.CheckResult(
-                id=c["id"],
-                command=tuple(c["command"]),
-                exit_code=int(c["exit_code"]),
-                collected=int(c["collected"]),
-                names=tuple(c.get("names", [])),
+                id=c["id"], command=tuple(c["command"]), exit_code=int(c["exit_code"]),
+                collected=int(c["collected"]), names=tuple(c.get("names", [])),
                 artifact_sha256=str(c.get("artifact_sha256", "")),
             )
             for c in checks_raw
         )
-        tree = subprocess.run(
-            ["git", "-C", a.repo, "rev-parse", f"{a.head}^{{tree}}"], capture_output=True
-        ).stdout.decode().strip()
+        if not checks:
+            raise Refusal("E_UNRUN_PASS", "the test job recorded no check")
+        tree = subprocess.run(["git", "-C", a.repo, "rev-parse", f"{a.head}^{{tree}}"],
+                              capture_output=True).stdout.decode().strip()
+        formal = {"verified": "VERIFIED", "not-run": "NOT_RUN", "unavailable": "unavailable"}[a.formal]
         statement = receipt.Statement(
-            schema=receipt.SCHEMA,
-            repo=config.repo,
-            pr_number=a.pr,
-            head_sha=a.head,
-            head_tree=tree,
-            base_sha=a.base,
-            signer_sha=config.signer_sha,
-            runner_sha=a.base,
-            policy_blob_sha256=receipt.policy_blob_sha256(policy_text),
-            run_id=a.run_id,
-            run_attempt=a.run_attempt,
-            checks=checks,
-            artifacts={c.id: c.artifact_sha256 for c in checks},
-            formal="NOT_RUN",
+            schema=receipt.SCHEMA, repo=config.repo, pr_number=a.pr, head_sha=a.head, head_tree=tree,
+            base_sha=a.base, signer_sha=config.signer_sha, runner_sha=a.base,
+            policy_blob_sha256=receipt.policy_blob_sha256(policy_text), run_id=a.run_id,
+            run_attempt=a.run_attempt, checks=checks,
+            artifacts={c.id: c.artifact_sha256 for c in checks}, formal=formal,
             release_verdict="NOT_EVALUATED",
         )
         a.out.write_text(statement.to_json(), encoding="utf-8")
     except Refusal as refusal:
         print(f"build-statement: REFUSED: {refusal}", file=sys.stderr)
         return refusal.exit_code
-    print(f"build-statement: bound {len(checks)} check(s) to {a.head[:12]}")
+    print(f"build-statement: bound {len(checks)} check(s) to {a.head[:12]} (formal={formal})")
     return 0
 
 

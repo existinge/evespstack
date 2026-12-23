@@ -31,7 +31,7 @@ CONFIG = {
 POLICY = {
     "version": 1,
     "checks": {
-        "gate-tests": {"command": ["true"], "expects": ["test_gate"]},
+        "gate-tests": {"command": ["true"], "expects": ["test_gate"], "formal": True},
         "other-tests": {"command": ["true"]},
     },
     "map": {"tools/release-gate/**": ["gate-tests"], ".github/**": ["gate-tests"], "**": ["other-tests"]},
@@ -170,8 +170,11 @@ def test_n7_fail_survives_deletion_from_the_receipts_branch(repo: Path, tmp_path
     assert e.value.name == "E_FAIL_HISTORY"
 
 
-def test_positive_control_no_history_is_not_a_fail(repo: Path):
-    assert failhistory.fail_for(str(repo), "refs/heads/verification-receipts", "e" * 40, "f" * 40) is None
+def test_missing_receipts_branch_refuses_not_clean(repo: Path):
+    # PR #13 finding 3: a missing ref is a refusal, never a silent "no history"
+    with pytest.raises(Refusal) as e:
+        failhistory.history(str(repo), "refs/heads/verification-receipts")
+    assert e.value.name == "E_RECEIPTS_MISSING"
 
 
 # --------------------------------------------------------------------------- receipt bindings
@@ -356,24 +359,24 @@ def test_rule8_formal_only_is_not_evaluated_not_pass():
 
 def test_n11_self_approval_is_refused():
     with pytest.raises(Refusal) as e:
-        receipt.approval_is_independent({"login": "existinge", "sha": "1" * 40}, pr_author="existinge", commit_authors=[], head_sha="1" * 40)
+        receipt.approval_is_independent({"login": "existinge", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=())
     assert e.value.name == "E_APPROVAL_SELF"
 
 
 def test_n11_commit_author_approval_is_refused():
     with pytest.raises(Refusal) as e:
-        receipt.approval_is_independent({"login": "openbotgit[bot]", "sha": "1" * 40}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40)
+        receipt.approval_is_independent({"login": "openbotgit[bot]", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40, trusted_reviewers=())
     assert e.value.name == "E_APPROVAL_SELF"
 
 
 def test_n11_stale_approval_is_refused():
     with pytest.raises(Refusal) as e:
-        receipt.approval_is_independent({"login": "eve", "sha": "0" * 40}, pr_author="existinge", commit_authors=[], head_sha="1" * 40)
+        receipt.approval_is_independent({"login": "eve", "sha": "0" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=[], head_sha="1" * 40, trusted_reviewers=())
     assert e.value.name == "E_APPROVAL_STALE"
 
 
 def test_p2_independent_approval_on_this_head_is_accepted():
-    receipt.approval_is_independent({"login": "eve", "sha": "1" * 40}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40)
+    receipt.approval_is_independent({"login": "eve", "sha": "1" * 40, "state": "APPROVED", "type": "User"}, pr_author="existinge", commit_authors=["openbotgit[bot]"], head_sha="1" * 40, trusted_reviewers=("eve",))
 
 
 # --------------------------------------------------------------------------- plan, end to end
