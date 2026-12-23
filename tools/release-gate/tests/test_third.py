@@ -252,6 +252,10 @@ def _gate_repo(tmp_path: Path, protected: str | None = None) -> Path:
     _git(repo, "config", "user.email", "t@example.invalid")
     _git(repo, "config", "user.name", "t")
     _commit(repo, "base")
+    _git(repo, "checkout", "-q", "--orphan", "verification-receipts")
+    (repo / "README.md").write_text("no verdicts yet\n", encoding="utf-8")
+    _commit(repo, "receipts")
+    _git(repo, "checkout", "-q", "main")
     return repo
 
 
