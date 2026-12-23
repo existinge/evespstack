@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "checks": {
+    "release-gate-tests": {
+      "command": ["python3", "-m", "pytest", "-q", "tools/release-gate/tests"],
+      "expects": ["test_policy", "test_changes", "test_failhistory", "test_receipt", "test_gate"]
+    },
+    "verification-gate-tests": {
+      "command": ["python3", "-m", "pytest", "-q", "tools/verification-gate/tests"]
+    }
+  },
+  "map": {
+    "tools/release-gate/**": ["release-gate-tests"],
+    "tools/verification-gate/**": ["verification-gate-tests"],
+    ".github/workflows/**": ["release-gate-tests"],
+    "docs/**": ["release-gate-tests"],
+    "README.md": ["release-gate-tests"],
+    "**.md": ["release-gate-tests"],
+    "**": ["release-gate-tests", "verification-gate-tests"]
+  }
+}
