@@ -64,10 +64,21 @@ def test_names_in_statement(path: str | Path) -> list[str]:
 
 
 def derived_notes(signing: str) -> str:
-    """The receipt notes; a repo whose trusted policy skipped signing must say so (rule 12)."""
+    """The PASS receipt notes; a repo whose trusted policy skipped signing must say so (rule 12)."""
     if signing == "required":
         return receipt.DERIVED_NOTES
     return receipt.DERIVED_NOTES + "; attestation: unavailable (trusted policy skipped signing)"
+
+
+def fail_notes(signing: str) -> str:
+    """The FAIL receipt notes: never the PASS text (finding A)."""
+    if signing == "required":
+        return receipt.DERIVED_FAIL_NOTES
+    return receipt.DERIVED_FAIL_NOTES + "; attestation: unavailable (trusted policy skipped signing)"
+
+
+def default_notes(verdict: str) -> str:
+    return receipt.DERIVED_FAIL_NOTES if verdict == "FAIL" else receipt.DERIVED_NOTES
 
 
 def write_receipt(
@@ -77,7 +88,7 @@ def write_receipt(
     """Write one full ``receipt@2``, keyed by head commit, that the existing gate can read."""
     out_dir.mkdir(parents=True, exist_ok=True)
     obj = receipt.derived_receipt(repo, head, verdict, method, artifacts, proof=proof,
-                                  notes=notes if notes is not None else receipt.DERIVED_NOTES)
+                                  notes=notes if notes is not None else default_notes(verdict))
     path = out_dir / f"{head[:20]}.json"
     path.write_text(json.dumps(obj, indent=2) + "\n", encoding="utf-8")
     return path
@@ -144,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"publish: REFUSED: {refusal}", file=sys.stderr)
         if refusal.name == "E_TEST_FAILED" and a.receipt_out:
             write_receipt(config.repo, a.head, "FAIL", str(refusal.name), artifacts, a.receipt_out,
-                          notes=notes)
+                          notes=fail_notes(config.signing))
     else:
         print(f"publish: release-verdict = {verdict} for {a.head[:12]}")
         if a.receipt_out:
