@@ -56,10 +56,10 @@ def resolve_ref(repo: str, ref: str) -> str:
 
 def _json_files(repo: str, ref: str) -> list[str]:
     """Every JSON file in the branch's tip tree, at ANY depth (finding 3)."""
-    out = _git(repo, "ls-tree", "-r", "--name-only", ref)
+    out = _git(repo, "ls-tree", "-r", "-z", "--name-only", ref)
     if out.returncode != 0:
         return []
-    return [p for p in out.stdout.decode("utf-8", "replace").splitlines() if p.endswith(".json")]
+    return [p for p in out.stdout.decode("utf-8", "replace").split("\x00") if p.endswith(".json")]
 
 
 def _show(repo: str, commit: str, path: str) -> str | None:
@@ -91,8 +91,8 @@ def history(repo: str, ref: str) -> list[Verdict]:
     verdicts: list[Verdict] = []
     by_path: dict[str, Verdict] = {}
     for commit in commits:
-        out = _git(repo, "ls-tree", "-r", "--name-only", commit)
-        paths = [p for p in out.stdout.decode("utf-8", "replace").splitlines() if p.endswith(".json")]
+        out = _git(repo, "ls-tree", "-r", "-z", "--name-only", commit)
+        paths = [p for p in out.stdout.decode("utf-8", "replace").split("\x00") if p.endswith(".json")]
         for path in paths:
             text = _show(repo, commit, path)
             if text is None:
