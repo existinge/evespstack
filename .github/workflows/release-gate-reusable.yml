@@ -260,7 +260,7 @@ jobs:
             --cert "$RUNNER_TEMP/cert.json" --reviews "$RUNNER_TEMP/reviews.json" \
             --commit-authors "$AUTHORS" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
             --receipt-out "$RUNNER_TEMP/receipts" --verdict-out "$RUNNER_TEMP/verdict.json" || true
-      - name: Write the derived receipt to the receipts branch FIRST (a failed push must stop before any green check)
+      - name: Write the derived receipt to the receipts branch FIRST (retry on a race; a FAIL wins)
         working-directory: head
         env:
           GH_TOKEN: ${{ github.token }}
@@ -268,17 +268,10 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "$(ls -A "$RUNNER_TEMP/receipts" 2>/dev/null)" ]; then echo "no receipt to write"; exit 0; fi
-          cd "$(mktemp -d)"
-          git init -q
-          git remote add origin "https://x-access-token:$GH_TOKEN@github.com/${{ steps.cfg.outputs.repo }}.git"
-          git fetch -q origin "+refs/heads/verification-receipts:refs/heads/verification-receipts" || git checkout -q --orphan verification-receipts
-          git checkout -q verification-receipts 2>/dev/null || true
-          cp "$RUNNER_TEMP"/receipts/*.json .
-          git config user.name "openbotgit[bot]"
-          git config user.email "335604065+openbotgit[bot]@users.noreply.github.com"
-          git add -A
-          git commit -q -m "receipt: $HEAD_SHA" || true
-          git push origin HEAD:verification-receipts
+          python3 "$GITHUB_WORKSPACE/trusted/tools/release-gate/receipts_push.py" \
+            --remote "https://x-access-token:$GH_TOKEN@github.com/${{ steps.cfg.outputs.repo }}.git" \
+            --ref "refs/heads/verification-receipts" \
+            --receipts "$RUNNER_TEMP/receipts" --attempts 5
       - name: Post the release-verdict check through the App (only after the receipt is safely written)
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

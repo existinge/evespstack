@@ -107,14 +107,63 @@ def _verify(policy, statement):
                              artifacts={}, required_checks={"gate-tests"})
 
 
-def test_b13_every_test_failed_is_a_test_failure_and_writes_a_fail():
+def test_b13_every_test_failed_is_a_test_failure_and_writes_a_fail(tmp_path):
     policy = _policy()
     failed = _statement(policy, checks=[{"id": "gate-tests", "command": ["true"], "exit_code": 1,
                                          "collected": 0, "names": ["test_x.py"], "artifact_sha256": ""}])
-    _verify(policy, failed)
+    with pytest.raises(Refusal) as e:
+        _verify(policy, failed)
+    assert e.value.name == "E_TEST_FAILED"
     with pytest.raises(Refusal) as e:
         receipt.decide(failed, _cfg(), policy)
     assert e.value.name == "E_TEST_FAILED"
+    repo = _repo(tmp_path)
+    (repo / "tools" / "release-gate" / "config").mkdir(parents=True)
+    (repo / "tools" / "release-gate" / "config" / "release-gate.json").write_text(json.dumps({
+        "version": 1, "repo": "existinge/evespstack",
+        "reusable_workflow": ".github/workflows/release-gate-reusable.yml", "signer_sha": SIGNER,
+        "release_app_id": APP, "policy_path": "tools/release-gate/policy.json",
+        "protected_paths": [".github/**"], "receipts_ref": "refs/heads/verification-receipts",
+        "trusted_reviewers": ["eve"]}), encoding="utf-8")
+    (repo / "tools" / "release-gate" / "policy.json").write_text(json.dumps({
+        "version": 1, "checks": {"gate-tests": {"command": ["true"]}},
+        "map": {"tools/release-gate/**": ["gate-tests"]}}), encoding="utf-8")
+    base = _commit(repo, "base")
+    _git(repo, "checkout", "-q", "--orphan", "verification-receipts")
+    (repo / "README.md").write_text("no verdicts yet\n", encoding="utf-8")
+    _commit(repo, "receipts")
+    _git(repo, "checkout", "-q", "main")
+    (repo / "tools" / "release-gate" / "x.py").write_text("x = 1\n", encoding="utf-8")
+    head = _commit(repo, "change")
+    pol_text = (repo / "tools" / "release-gate" / "policy.json").read_text(encoding="utf-8")
+    real_pol = load_policy(pol_text, receipt.policy_blob_sha256(pol_text))
+    stmt = _statement(
+        real_pol,
+        head_sha=head,
+        head_tree=_git(repo, "rev-parse", f"{head}^{{tree}}"),
+        base_sha=base,
+        runner_sha=base,
+        checks=[{"id": "gate-tests", "command": ["true"], "exit_code": 1,
+                 "collected": 0, "names": ["test_x.py"], "artifact_sha256": ""}],
+    )
+    st_path = tmp_path / "st.json"
+    cert_path = tmp_path / "cert.json"
+    rec_dir = tmp_path / "rec"
+    verdict_path = tmp_path / "v.json"
+    st_path.write_text(json.dumps(stmt), encoding="utf-8")
+    cert_path.write_text(json.dumps({
+        "buildSignerURI": f"https://github.com/existinge/evespstack/.github/workflows/release-gate-reusable.yml@{SIGNER}",
+        "buildSignerDigest": SIGNER,
+    }), encoding="utf-8")
+    rc = publish.main([
+        "--repo", str(repo), "--base", base, "--head", head, "--pr", "13",
+        "--pr-author", "existinge", "--statement", str(st_path), "--cert", str(cert_path),
+        "--receipt-out", str(rec_dir), "--verdict-out", str(verdict_path),
+    ])
+    assert rc == 1
+    assert json.loads(verdict_path.read_text(encoding="utf-8"))["refusal"] == "E_TEST_FAILED"
+    recs = [json.loads(p.read_text(encoding="utf-8")) for p in rec_dir.glob("*.json")]
+    assert len(recs) == 1 and recs[0]["verdict"] == "FAIL"
 
 
 def test_b13_pytest_exit_five_is_no_tests():

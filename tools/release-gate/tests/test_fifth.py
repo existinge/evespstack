@@ -157,16 +157,20 @@ def _real_policy() -> object:
 
 def test_b15_a_real_syntax_error_is_a_test_failure_not_an_evidence_mismatch(tmp_path):
     repo = _full_repo(tmp_path)
+    (repo / "tools" / "release-gate" / "policy.json").write_text(
+        (ROOT / "policy.json").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    base = _commit(repo, "real policy")
     (repo / "tools" / "release-gate" / "gate" / "receipt.py").write_text("def broken(:\n", encoding="utf-8")
-    _commit(repo, "break receipt")
+    head = _commit(repo, "break receipt")
     policy = _real_policy()
     result = run_mapped(str(repo), policy, ["release-gate-tests"])[0]
     assert result.exit_code != 0 and result.collected == 0, (result.exit_code, result.collected)
     spec = policy.checks["release-gate-tests"]
     statement = {"schema": receipt.SCHEMA, "repo": "existinge/evespstack", "pr_number": 13,
-                 "head_sha": _git(repo, "rev-parse", "HEAD"), "head_tree": _git(repo, "rev-parse", "HEAD^{tree}"),
-                 "base_sha": _git(repo, "rev-parse", "HEAD~1"), "signer_sha": SIGNER,
-                 "runner_sha": _git(repo, "rev-parse", "HEAD~1"), "policy_blob_sha256": policy.blob_sha256,
+                 "head_sha": head, "head_tree": _git(repo, "rev-parse", f"{head}^{{tree}}"),
+                 "base_sha": base, "signer_sha": SIGNER,
+                 "runner_sha": base, "policy_blob_sha256": policy.blob_sha256,
                  "run_id": 7, "run_attempt": 1,
                  "checks": [{"id": "release-gate-tests", "command": list(spec.command),
                              "exit_code": result.exit_code, "collected": result.collected,
@@ -177,13 +181,30 @@ def test_b15_a_real_syntax_error_is_a_test_failure_not_an_evidence_mismatch(tmp_
         "reusable_workflow": ".github/workflows/release-gate-reusable.yml", "signer_sha": SIGNER,
         "release_app_id": APP, "policy_path": "tools/release-gate/policy.json",
         "protected_paths": ["tools/release-gate/**"], "receipts_ref": "refs/heads/verification-receipts"}))
-    receipt.verify_statement(statement, config=config, policy=policy, expected_head=statement["head_sha"],
-                             expected_tree=statement["head_tree"], expected_base=statement["base_sha"],
-                             expected_runner=statement["base_sha"], artifacts={},
-                             required_checks={"release-gate-tests"})
+    with pytest.raises(Refusal) as e:
+        receipt.verify_statement(statement, config=config, policy=policy, expected_head=statement["head_sha"],
+                                 expected_tree=statement["head_tree"], expected_base=statement["base_sha"],
+                                 expected_runner=statement["base_sha"], artifacts={},
+                                 required_checks={"release-gate-tests"})
+    assert e.value.name == "E_TEST_FAILED"
     with pytest.raises(Refusal) as e:
         receipt.decide(statement, config, policy)
     assert e.value.name == "E_TEST_FAILED"
+    st_path = tmp_path / "st.json"
+    cert_path = tmp_path / "cert.json"
+    rec_dir = tmp_path / "rec"
+    verdict_path = tmp_path / "v.json"
+    st_path.write_text(json.dumps(statement), encoding="utf-8")
+    cert_path.write_text(json.dumps(REAL_CERT), encoding="utf-8")
+    rc = publish.main([
+        "--repo", str(repo), "--base", base, "--head", head, "--pr", "13",
+        "--pr-author", "existinge", "--statement", str(st_path), "--cert", str(cert_path),
+        "--receipt-out", str(rec_dir), "--verdict-out", str(verdict_path),
+    ])
+    assert rc == 1
+    assert json.loads(verdict_path.read_text(encoding="utf-8"))["refusal"] == "E_TEST_FAILED"
+    recs = [json.loads(p.read_text(encoding="utf-8")) for p in rec_dir.glob("*.json")]
+    assert len(recs) == 1 and recs[0]["verdict"] == "FAIL"
 
 
 def test_c16_c18_a_non_ascii_symlink_name_is_still_seen(tmp_path):

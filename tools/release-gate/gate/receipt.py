@@ -323,16 +323,9 @@ def verify_statement(
     checks = statement["checks"]
     if not checks:
         raise Refusal("E_UNRUN_PASS", "a PASS receipt names no check")
-    for check in checks:
-        if not check.get("command"):
-            raise Refusal("E_ZERO_TESTS", f"check {check.get('id')!r} names no command")
-        code = int(check.get("exit_code", 0))
-        collected = int(check.get("collected", 0))
-        if code == 5 or (code == 0 and collected <= 0):
-            raise Refusal("E_ZERO_TESTS", f"check {check.get('id')!r} ran nothing")
     if required_checks is not None:
         recorded_ids = {c["id"] for c in checks}
-        if recorded_ids != set(required_checks):
+        if len(recorded_ids) != len(checks) or recorded_ids != set(required_checks):
             raise Refusal("E_EVIDENCE_MISMATCH",
                           f"recorded {sorted(recorded_ids)} != required {sorted(required_checks)}")
         for check in checks:
@@ -342,7 +335,25 @@ def verify_statement(
                 raise Refusal("E_EVIDENCE_MISMATCH", f"check {cid!r} is not in the policy")
             if tuple(check.get("command", ())) != spec.command:
                 raise Refusal("E_EVIDENCE_MISMATCH", f"check {cid!r} ran a different command than the policy")
-            if spec.expects and int(check.get("exit_code", 0)) == 0:
+    for check in checks:
+        if not check.get("command"):
+            raise Refusal("E_ZERO_TESTS", f"check {check.get('id')!r} names no command")
+        if "exit_code" not in check or check["exit_code"] is None:
+            raise Refusal("E_MISSING_FIELD", f"check {check.get('id')!r} names no exit_code")
+    for check in checks:
+        code = int(check["exit_code"])
+        if code not in (0, 5):
+            raise Refusal("E_TEST_FAILED", f"check {check.get('id')!r} exited {code}")
+    for check in checks:
+        code = int(check["exit_code"])
+        collected = int(check.get("collected", 0))
+        if code == 5 or (code == 0 and collected <= 0):
+            raise Refusal("E_ZERO_TESTS", f"check {check.get('id')!r} ran nothing")
+    if required_checks is not None:
+        for check in checks:
+            cid = check["id"]
+            spec = policy.checks[cid]
+            if spec.expects and int(check["exit_code"]) == 0:
                 names = {n.split("::")[0] for n in check.get("names", ())}
                 missing = [e for e in spec.expects if not any(e in n for n in names)]
                 if missing:
