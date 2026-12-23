@@ -139,6 +139,10 @@ def test_end_to_end_real_policy_certificate_and_reviews(tmp_path):
     (repo / ".github" / "workflows").mkdir(parents=True)
     shutil.copy2(ROOT.parents[1] / ".github" / "workflows" / "release-gate-reusable.yml",
                  repo / ".github" / "workflows" / "release-gate-reusable.yml")
+    vg = ROOT.parents[1] / "tools" / "verification-gate"
+    if vg.is_dir():
+        shutil.copytree(vg, repo / "tools" / "verification-gate",
+                        ignore=shutil.ignore_patterns("__pycache__", ".pytest_cache"))
     (rp / "config" / "release-gate.json").write_text(json.dumps({
         "version": 1, "repo": "existinge/evespstack",
         "reusable_workflow": ".github/workflows/release-gate-reusable.yml", "signer_sha": SIGNER,
