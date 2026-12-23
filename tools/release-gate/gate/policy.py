@@ -26,6 +26,9 @@ class Check:
     command: tuple[str, ...]
     # the names that must appear in the collected test list; an empty tuple means "any count > 0"
     expects: tuple[str, ...] = ()
+    # a formal check is one whose PASS also requires the signed attestation to verify. Formal success
+    # is demanded ONLY where the policy maps a formal check (rule 8), never as a blanket default.
+    formal: bool = False
 
 
 @dataclass(frozen=True)
@@ -38,6 +41,8 @@ class Config:
     policy_path: str
     protected_paths: tuple[str, ...]
     receipts_ref: str
+    # rule 5: only these people may approve a protected change (compared without case)
+    trusted_reviewers: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -51,6 +56,11 @@ class Policy:
     @property
     def check_ids(self) -> frozenset[str]:
         return frozenset(self.checks)
+
+    @property
+    def formal_required(self) -> bool:
+        """True when at least one mapped check is a formal check (decide then demands VERIFIED)."""
+        return any(c.formal for c in self.checks.values())
 
 
 def _glob_to_regex(pattern: str) -> re.Pattern[str]:
@@ -85,15 +95,22 @@ def load_config(text: str) -> Config:
     app_id = data.get("release_app_id")
     if app_id is not None and not isinstance(app_id, int):
         raise Refusal("E_APP_MISMATCH", "release_app_id must be an integer or null")
+    signer_sha = str(data.get("signer_sha", ""))
+    # a present signer_sha must be a full 40-character commit; a placeholder or a short ref is refused
+    # here, before it can reach the signer pin (findings 1 and 3, Riemann). Empty is allowed at load:
+    # PR #13 ships no caller, and the follow-up PR sets the pin and signer_sha to one on-main commit.
+    if signer_sha and not re.fullmatch(r"[0-9a-fA-F]{40}", signer_sha):
+        raise Refusal("E_SIGNER_SHA", "signer_sha is not a 40-character hex commit")
     return Config(
         version=int(data.get("version", 1)),
         repo=str(data["repo"]),
         reusable_workflow=str(data["reusable_workflow"]),
-        signer_sha=str(data.get("signer_sha", "")),
+        signer_sha=signer_sha,
         release_app_id=app_id,
         policy_path=str(data["policy_path"]),
         protected_paths=tuple(str(p) for p in data["protected_paths"]),
         receipts_ref=str(data["receipts_ref"]),
+        trusted_reviewers=tuple(str(t) for t in data.get("trusted_reviewers", [])),
     )
 
 
@@ -118,7 +135,10 @@ def load_policy(text: str, blob_sha256: str) -> Policy:
         expects = spec.get("expects", [])
         if not isinstance(expects, list) or not all(isinstance(e, str) for e in expects):
             raise Refusal("E_POLICY_EMPTY", f"check {cid!r} has a bad expects list")
-        checks[cid] = Check(id=cid, command=tuple(command), expects=tuple(expects))
+        formal = spec.get("formal", False)
+        if not isinstance(formal, bool):
+            raise Refusal("E_POLICY_EMPTY", f"check {cid!r} has a non-boolean formal flag")
+        checks[cid] = Check(id=cid, command=tuple(command), expects=tuple(expects), formal=formal)
     mapping: list[tuple[str, tuple[str, ...]]] = []
     for glob, ids in raw_map.items():
         if not isinstance(ids, list) or not ids:

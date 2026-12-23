@@ -36,6 +36,7 @@ CODES: dict[str, RefusalCode] = {
         RefusalCode("E_RECEIPT_STALE", 15, "N1", "the receipt is for an ancestor, not this head"),
         # rule 6 / row N7: FAIL is permanent
         RefusalCode("E_FAIL_HISTORY", 16, "N7", "a FAIL already exists for this commit or tree"),
+        RefusalCode("E_RECEIPTS_MISSING", 34, "N7", "the receipts branch is absent, so its history cannot be read"),
         # rule 2 / row N2: bindings
         RefusalCode("E_MISSING_FIELD", 24, "N2", "the statement is missing a bound field"),
         RefusalCode("E_ARTIFACT_MISMATCH", 17, "N2", "an artifact hash does not match the statement"),
@@ -44,6 +45,7 @@ CODES: dict[str, RefusalCode] = {
         # rule 1 / row N4: signer pin
         RefusalCode("E_SIGNER_MISMATCH", 19, "N4", "the signing workflow is not the pinned signer"),
         RefusalCode("E_SIGNER_BRANCH", 20, "N4", "the evidence was signed from a pull-request merge ref"),
+        # rule 1 / row N4 (signer sha)
         RefusalCode("E_SIGNER_SHA", 31, "N4", "the signer revision is not the pinned one"),
         # rule 5 / row N6: the App
         RefusalCode("E_APP_UNSET", 21, "N6", "the release App id is not configured; refusing, not skipping"),
@@ -58,6 +60,11 @@ CODES: dict[str, RefusalCode] = {
         RefusalCode("E_TEST_FAILED", 29, "N3", "a mapped test failed"),
         # rule 8: claim only what ran
         RefusalCode("E_FORMAL_ONLY", 33, "N8", "formal success alone is NOT_EVALUATED, not PASS"),
+        # rule 4 / row N2: the evidence must equal the policy
+        RefusalCode("E_EVIDENCE_MISMATCH", 35, "N2", "the recorded checks are not the policy's checks"),
+        RefusalCode("E_RUN_MISMATCH", 36, "N2", "the evidence is for another PR, run or attempt"),
+        # rule 5 / row N11: approval must be a real APPROVED review by a trusted user
+        RefusalCode("E_NOT_APPROVED", 37, "N11", "the latest review is not an APPROVED review by a trusted user"),
     )
 }
 
