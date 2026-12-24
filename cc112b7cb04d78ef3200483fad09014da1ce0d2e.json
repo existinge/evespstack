@@ -1,0 +1,61 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "cc112b7cb04d78ef3200483fad09014da1ce0d2e",
+  "verifier": "Riemann (independent verifier, not an author)",
+  "method": "Fresh clone of the exact head: diff review, 95/95 gate tests, repo hygiene, TLA+ and Lean models with the trusted base runner and with the head runner, signed attestation of Actions run 51654466280, wiring doc compared with the live seats",
+  "timestamp": "2026-12-24T20:41:43Z",
+  "verdict": "PASS+NOTES",
+  "artifacts_sha256": "b2306a6b873ffe40da7208c1a337e6551c27067098b9e20a6c60c6c83dd06621",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "docs/runtime-wiring.md",
+      "line": 42,
+      "sha256": "8cf74760a227ee58ffc9a2cfc86042dd0e3ce9ddd75984181607bafe1ee5dd61"
+    },
+    {
+      "kind": "file",
+      "file": "docs/skill-manifest.md",
+      "line": 36,
+      "sha256": "a3590adcdaa0e9ee0c1f80aedb7a144ca6283e313830d995b3d181dea8589d1f"
+    },
+    {
+      "kind": "file",
+      "file": "skills/tracer-coach/SKILL.md",
+      "line": 41,
+      "sha256": "432fef43da756684065e5eeed85250f88558c1e82524f21041bf6bd4dbf5f92e"
+    },
+    {
+      "kind": "file",
+      "file": "THIRD_PARTY_NOTICES.md",
+      "line": 21,
+      "sha256": "711505b590d02a650f14b6f0332dcb71b56b3a23a7e13297d7b78ec8e6debd7c"
+    },
+    {
+      "kind": "file",
+      "file": "tools/verification-gate/formal/run_formal.ps1",
+      "line": 106,
+      "sha256": "b69b63883756e288c3b983039d45c14026fc6d283b3eb7c6b2d9c59c2e72386f"
+    },
+    {
+      "kind": "command",
+      "command": "python -m unittest discover -s tests",
+      "output_sha256": "97efef3335e46ef89e85b5f5ccfe5c5cfe5f7080b2ee69ec5563cc2d38232bab",
+      "artifact": "tools/verification-gate/tests/test_gate.py"
+    },
+    {
+      "kind": "command",
+      "command": "run_formal.ps1 from the trusted base revision, -SpecRoot at this head",
+      "output_sha256": "2cbe7dee6ab0c531e4006093b50968d896937df47a8aaf88b70cf420d614f972",
+      "artifact": "tools/verification-gate/formal/Gate.lean"
+    },
+    {
+      "kind": "command",
+      "command": "evidence.py verify on the signed statement of this head",
+      "output_sha256": "776bf70db1ae7156cc326fc2f51a323cf6aa119aefda8eeb66e42978f1a1f5bc",
+      "artifact": "tools/verification-gate/gate/evidence.py"
+    }
+  ],
+  "notes": "Minor documentation note: the hashes of the fleet-authored skills in docs/skill-manifest.md match Windows line endings, not the committed bytes. Skill load evidence is in the pull request; it shows that skills load, not that they improve results."
+}
