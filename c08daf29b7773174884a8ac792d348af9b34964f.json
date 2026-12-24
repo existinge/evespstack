@@ -1,0 +1,19 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "c08daf29b7773174884a8ac792d348af9b34964f",
+  "verifier": "Bot Improver <agent-07f0875a-6252-4ea3-aeff-0783168c2eec>",
+  "method": "verification-gate unit tests + markdown budget check + manual review",
+  "timestamp": "2026-12-24T18:39:55Z",
+  "verdict": "PASS",
+  "artifacts_sha256": "d2abe66bcb4513b544dfc3f1259a012927a800649775950ae338b40a84dcd296",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "docs/runtime-wiring.md",
+      "line": 7,
+      "sha256": "f9dc4010115b430e7260996c7dfed56f0a06df32a0c6048871a66dc219b91291"
+    }
+  ],
+  "notes": ""
+}
