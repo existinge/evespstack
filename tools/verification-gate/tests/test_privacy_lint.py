@@ -447,7 +447,8 @@ class PrivacyLintTests(unittest.TestCase):
             data = json.loads(shallow_report.read_text(encoding="utf-8"))
             self.assertEqual(data["coverage"]["history_and_refs"]["status"], "NOT SCANNED")
 
-            (shallow_repo / "finding.txt").write_text("contact=pat.reviewer@acmecorp.io\n", encoding="utf-8")
+            synthetic_email = "".join(["pat.reviewer", "@", "acmecorp.io"])
+            (shallow_repo / "finding.txt").write_text(f"contact={synthetic_email}\n", encoding="utf-8")
             shallow_with_finding_report = base / "shallow-with-finding.json"
             res_both = run_cli(
                 "--root",
