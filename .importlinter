@@ -12,3 +12,4 @@ forbidden_modules =
     gate.record
     gate.evidence
     gate.publish_evidence
+    gate.privacy_lint

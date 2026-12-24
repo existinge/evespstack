@@ -1,0 +1,75 @@
+{
+  "schema": "privacy-lint/policy@1",
+  "policies": {
+    "public-source": {
+      "description": "Public repositories and open-source mirrors.",
+      "block_categories": [
+        "confirmed_secret",
+        "personal_data",
+        "internal_identifier",
+        "sensitive_filename"
+      ],
+      "warn_categories": [],
+      "review_categories": [
+        "binary_or_archive"
+      ],
+      "fail_on_unreviewed_review_list": true,
+      "required_coverages": [
+        "current_tree",
+        "history_and_refs",
+        "metadata",
+        "binaries_and_archives"
+      ],
+      "allowlist_forbidden_categories": [
+        "confirmed_secret"
+      ]
+    },
+    "private-runtime-config": {
+      "description": "Private runtime configuration and operational repositories.",
+      "block_categories": [
+        "confirmed_secret"
+      ],
+      "warn_categories": [
+        "personal_data",
+        "internal_identifier",
+        "sensitive_filename"
+      ],
+      "review_categories": [
+        "binary_or_archive"
+      ],
+      "fail_on_unreviewed_review_list": true,
+      "required_coverages": [
+        "current_tree",
+        "history_and_refs",
+        "metadata",
+        "binaries_and_archives"
+      ],
+      "allowlist_forbidden_categories": [
+        "confirmed_secret"
+      ]
+    },
+    "sanitized-evidence-export": {
+      "description": "Sanitized audit exports, receipts, and external project bundles.",
+      "block_categories": [
+        "confirmed_secret",
+        "personal_data",
+        "internal_identifier",
+        "sensitive_filename"
+      ],
+      "warn_categories": [],
+      "review_categories": [
+        "binary_or_archive"
+      ],
+      "fail_on_unreviewed_review_list": true,
+      "required_coverages": [
+        "current_tree",
+        "history_and_refs",
+        "metadata",
+        "binaries_and_archives"
+      ],
+      "allowlist_forbidden_categories": [
+        "confirmed_secret"
+      ]
+    }
+  }
+}

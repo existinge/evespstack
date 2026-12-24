@@ -51,6 +51,10 @@ if [ -f "$repo/formal/run_formal.ps1" ] && [ "${VERIFICATION_SKIP_FORMAL:-0}" !=
     fi
 fi
 
+if [ -f "$gate_dir/gate/privacy_lint.py" ] && [ -f "$repo/.repo-hygiene/privacy-policy.json" ] && [ "${PRIVACY_LINT_SKIP:-0}" != "1" ]; then
+    "$python" -I -B "$gate_dir/gate/privacy_lint.py" --root "$repo" --policy "${PRIVACY_LINT_POLICY:-public-source}" || status=1
+fi
+
 if [ "$status" -ne 0 ]; then
     echo "pre-push: blocked by the verification gate (see reasons above)." >&2
 fi

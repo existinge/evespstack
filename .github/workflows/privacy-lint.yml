@@ -1,0 +1,54 @@
+name: privacy-lint
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the PR head with full history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          path: head
+
+      - name: Fetch all remote branches and tags into head
+        run: |
+          git -C head fetch --no-prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+
+      - name: Check out the trusted target branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          path: trusted
+
+      - name: Detect whether privacy-lint is present on the target branch
+        id: trusted_lint
+        run: |
+          if [ -f trusted/tools/verification-gate/gate/privacy_lint.py ] && [ -f trusted/.repo-hygiene/privacy-policy.json ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run privacy-lint from trusted target branch against PR head
+        if: steps.trusted_lint.outputs.present == 'true'
+        run: |
+          python3 -I -B "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/privacy_lint.py" \
+            --root "$GITHUB_WORKSPACE/head" \
+            --config-dir "$GITHUB_WORKSPACE/trusted" \
+            --policy public-source \
+            --report "$RUNNER_TEMP/privacy-lint-report.json"
+
+      - name: Bootstrap notice and self-test before target branch carries privacy-lint
+        if: steps.trusted_lint.outputs.present != 'true'
+        run: |
+          echo "privacy-lint is not yet on the target branch; running bootstrap unit tests only."
+          python3 -I -B -m unittest discover -s "$GITHUB_WORKSPACE/head/tools/verification-gate/tests" -p "test_privacy_lint.py" -v
