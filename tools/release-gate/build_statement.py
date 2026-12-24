@@ -23,6 +23,48 @@ from gate.gate import read_base_file  # noqa: E402
 from gate.policy import load_config  # noqa: E402
 
 
+def _parse_int(value: object, check_id: object, field: str) -> int:
+    if isinstance(value, bool) or value is None:
+        raise Refusal("E_MISSING_FIELD", f"check {check_id!r} names an invalid {field}")
+    try:
+        return int(value)
+    except (TypeError, ValueError) as exc:
+        raise Refusal("E_MISSING_FIELD", f"check {check_id!r} names an invalid {field}") from exc
+
+
+def _parse_checks(raw_text: str) -> tuple[receipt.CheckResult, ...]:
+    try:
+        checks_raw = json.loads(raw_text)
+    except ValueError as exc:
+        raise Refusal("E_MISSING_FIELD", f"checks file is not JSON: {exc}") from exc
+    if not isinstance(checks_raw, list):
+        raise Refusal("E_MISSING_FIELD", "checks file is not a list")
+    parsed: list[receipt.CheckResult] = []
+    for item in checks_raw:
+        if not isinstance(item, dict):
+            raise Refusal("E_MISSING_FIELD", "check entry is not an object")
+        cid = item.get("id")
+        if not isinstance(cid, str) or not cid:
+            raise Refusal("E_MISSING_FIELD", "check entry names no id")
+        command = item.get("command")
+        if not isinstance(command, list) or not all(isinstance(part, str) for part in command):
+            raise Refusal("E_MISSING_FIELD", f"check {cid!r} names an invalid command")
+        names_raw = item.get("names", [])
+        if not isinstance(names_raw, list):
+            raise Refusal("E_MISSING_FIELD", f"check {cid!r} names an invalid names list")
+        parsed.append(
+            receipt.CheckResult(
+                id=cid,
+                command=tuple(command),
+                exit_code=_parse_int(item.get("exit_code"), cid, "exit_code"),
+                collected=_parse_int(item.get("collected"), cid, "collected"),
+                names=tuple(str(n) for n in names_raw),
+                artifact_sha256=str(item.get("artifact_sha256", "")),
+            )
+        )
+    return tuple(parsed)
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--repo", required=True)
@@ -40,15 +82,7 @@ def main(argv: list[str] | None = None) -> int:
         if not config.signer_sha:
             raise Refusal("E_SIGNER_SHA", "the trusted policy pins no signer revision")
         policy_text = read_base_file(a.repo, a.base, config.policy_path)
-        checks_raw = json.loads(a.checks.read_text(encoding="utf-8"))
-        checks = tuple(
-            receipt.CheckResult(
-                id=c["id"], command=tuple(c["command"]), exit_code=int(c["exit_code"]),
-                collected=int(c["collected"]), names=tuple(c.get("names", [])),
-                artifact_sha256=str(c.get("artifact_sha256", "")),
-            )
-            for c in checks_raw
-        )
+        checks = _parse_checks(a.checks.read_text(encoding="utf-8"))
         if not checks:
             raise Refusal("E_UNRUN_PASS", "the test job recorded no check")
         tree = subprocess.run(["git", "-C", a.repo, "rev-parse", f"{a.head}^{{tree}}"],

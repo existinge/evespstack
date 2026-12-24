@@ -261,6 +261,7 @@ jobs:
             --commit-authors "$AUTHORS" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
             --receipt-out "$RUNNER_TEMP/receipts" --verdict-out "$RUNNER_TEMP/verdict.json" || true
       - name: Write the derived receipt to the receipts branch FIRST (retry on a race; a FAIL wins)
+        id: receipts
         working-directory: head
         env:
           GH_TOKEN: ${{ github.token }}
@@ -271,14 +272,18 @@ jobs:
           python3 "$GITHUB_WORKSPACE/trusted/tools/release-gate/receipts_push.py" \
             --remote "https://x-access-token:$GH_TOKEN@github.com/${{ steps.cfg.outputs.repo }}.git" \
             --ref "refs/heads/verification-receipts" \
-            --receipts "$RUNNER_TEMP/receipts" --attempts 5
-      - name: Post the release-verdict check through the App (only after the receipt is safely written)
+            --receipts "$RUNNER_TEMP/receipts" --attempts 10
+      - name: Post the release-verdict check through the App (fail-closed; re-read receipts after PASS)
+        if: ${{ !cancelled() && steps.live.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          RECEIPTS_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ steps.live.outputs.head }}
+          RECEIPTS_OUTCOME: ${{ steps.receipts.outcome }}
         run: |
           set -euo pipefail
           VERDICT=$(python3 -c "import json,os;print(json.load(open(os.environ['RUNNER_TEMP']+'/verdict.json'))['verdict'])" 2>/dev/null || echo FAIL)
+          if [ "${RECEIPTS_OUTCOME:-}" != "success" ]; then VERDICT=FAIL; fi
           CONCLUSION=success
           if [ "$VERDICT" != "PASS" ]; then CONCLUSION=failure; fi
           gh api -X POST "/repos/${{ steps.cfg.outputs.repo }}/check-runs" \
@@ -286,3 +291,19 @@ jobs:
             -f conclusion="$CONCLUSION" \
             -f "output[title]=release-verdict: $VERDICT" \
             -f "output[summary]=the mapped checks on $HEAD_SHA"
+          if [ "$CONCLUSION" = "success" ]; then
+            if ! python3 "$GITHUB_WORKSPACE/trusted/tools/release-gate/receipts_push.py" \
+              --verify-no-fail \
+              --remote "https://x-access-token:${RECEIPTS_TOKEN:-}@github.com/${{ steps.cfg.outputs.repo }}.git" \
+              --ref "refs/heads/verification-receipts" \
+              --receipts "$RUNNER_TEMP/receipts" \
+              --commit "$HEAD_SHA"; then
+              VERDICT=FAIL
+              CONCLUSION=failure
+              gh api -X POST "/repos/${{ steps.cfg.outputs.repo }}/check-runs" \
+                -f name=release-verdict -f head_sha="$HEAD_SHA" -f status=completed \
+                -f conclusion="$CONCLUSION" \
+                -f "output[title]=release-verdict: $VERDICT" \
+                -f "output[summary]=the mapped checks on $HEAD_SHA"
+            fi
+          fi
