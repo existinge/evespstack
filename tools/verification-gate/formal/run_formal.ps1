@@ -101,13 +101,11 @@ if ($lean) {
 }
 
 if (-not (Get-Command mise -ErrorAction SilentlyContinue)) {
-  $miseCands = @($env:OPENBOT_MISE,
-    'C:\Users\exist\OpenBot\Shared\ledger\results\formal-verification-pilot\toolchain\mise\mise\bin\mise.exe')
+  $miseCands = @($env:OPENBOT_MISE)
   foreach ($c in $miseCands) { if ($c -and (Test-Path $c)) { $env:PATH = (Split-Path -Parent $c) + $sep + $env:PATH; break } }
 }
-if (-not $env:MISE_DATA_DIR) {
-  $md = 'C:\Users\exist\OpenBot\Shared\ledger\results\formal-verification-pilot\mise-data'
-  if (Test-Path $md) { $env:MISE_DATA_DIR = $md }
+if (-not $env:MISE_DATA_DIR -and $env:OPENBOT_MISE_DATA) {
+  if (Test-Path $env:OPENBOT_MISE_DATA) { $env:MISE_DATA_DIR = $env:OPENBOT_MISE_DATA }
 }
 if (-not $env:MISE_CACHE_DIR -and $env:MISE_DATA_DIR) { $env:MISE_CACHE_DIR = Join-Path $env:MISE_DATA_DIR 'cache' }
 $env:MISE_YES = '1'

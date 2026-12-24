@@ -1,12 +1,40 @@
 # third-party notices
 
-Parts of this repository include third-party material, kept under its own licence.
+evespstack is MIT, Copyright (c) 2026 Eve Williams. See [LICENSE](LICENSE).
 
-## pstack statechart (vendored tool)
+Everything under `skills/` and `agents/` is Eve's own work, except the P-Stack leaf skills, which are pulled by path and not copied in.
 
-- Source: P-Stack by Lauren Tan (poteto), <https://github.com/poteto/pstack>
-- Location: `tools/verification-gate/formal/tool/statechart`
+evespstack vendors exactly one third-party tool.
+
+## pstack statechart
+
+- Where: `tools/verification-gate/formal/tool/statechart` (pinned copy)
+- Source: pstack, by Lauren Tan (poteto)
 - Licence: MIT
 - Copyright (c) 2026 Lauren Tan
 
-A pinned copy is vendored so the verification gate's formal runner is fixed and reviewable; the runner refuses any other copy. The original MIT licence and copyright apply to that directory. This project is Eve's own work and is not P-Stack and not a fork of it.
+The vendored directory carries no `LICENSE` file of its own, so the required MIT notice is reproduced here in full:
+
+```text
+MIT License
+
+Copyright (c) 2026 Lauren Tan
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

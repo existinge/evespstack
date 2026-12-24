@@ -1,16 +1,16 @@
 # evespstack
 
-Our workspace, packaged like pstack: the skills, the agent roster and the runtime rules we actually use, in one versioned, reviewable place.
+Eve's own skills, agent roster and runtime rules, in one versioned, reviewable place, packaged in the pstack plugin layout and vendoring one pinned pstack tool (MIT, by Lauren Tan).
 
 Built with AI agents. Eve Williams directs the build; the agents write the code.
 
 ## what pstack is, and what this is
 
-evespstack is **Eve's own skills and agent roster**, packaged in the pstack plugin layout. It is not pstack and not a fork of it. A few P-Stack leaf skills (Lauren Tan's open, MIT work) are wired into matching seats by path, and one pinned P-Stack tool is vendored, with its notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). `poteto-mode` is deliberately **not wired** (its autonomy and auto-merge rules conflict with the fleet override, see [docs/runtime-wiring.md](docs/runtime-wiring.md)).
+evespstack is **Eve's own skills and agent roster**. It is not pstack and not a fork. A few P-Stack leaf skills (Lauren Tan's open, MIT work) are wired into matching seats by path; one pinned P-Stack tool is vendored, with its notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). `poteto-mode` is deliberately **not wired** (its autonomy and auto-merge rules conflict with the fleet override, see [docs/runtime-wiring.md](docs/runtime-wiring.md)).
 
 ## install
 
-evespstack is a pstack-layout plugin: a root `plugin.json` plus a `.cursor-plugin/plugin.json` pointing at `skills/` and `agents/`. Install it from this repository and point your harness at `skills/` and `agents/`.
+A pstack-layout plugin: a root `plugin.json` plus a `.cursor-plugin/plugin.json` pointing at `skills/` and `agents/`. Install from this repository and point your harness at `skills/` and `agents/`.
 
 ## skills
 
@@ -35,11 +35,11 @@ Four things line up: the skill is installed at a seat's `.agents/skills/<name>/S
 
 ## what verification enforces
 
-[tools/verification-gate](tools/verification-gate/README.md) fails a change unless it carries a `PASS` receipt for its exact commit SHA, with cited proof checked against that revision. `.github/workflows/verify-gate.yml` runs it on every pull request; the local hook is `tools/verification-gate/hooks/pre-push`. The formal part vendors a pinned pstack `statechart` copy under `tools/verification-gate/formal/tool/statechart`; the runner refuses any other copy. That is a pinned tool, not a skill.
+[tools/verification-gate](tools/verification-gate/README.md) fails a change unless it carries a `PASS` receipt for its exact commit SHA, with cited proof checked against that revision. `.github/workflows/verify-gate.yml` runs it on every pull request; the local hook is `tools/verification-gate/hooks/pre-push`. The formal part vendors a pinned pstack `statechart` copy that the runner refuses to swap.
 
 ## tracer coach (experimental)
 
-[tracer-coach](skills/tracer-coach/SKILL.md) reads kernel receipts that already exist, normalizes them into environment patterns, and tests one bounded coaching change against matched uncoached runs. It grants no permission and never overrides the kernel. Value is under investigation; it makes no improvement claim.
+[tracer-coach](skills/tracer-coach/SKILL.md) reads kernel receipts that already exist, normalizes them into environment patterns, and tests one bounded coaching change against matched uncoached runs. It grants no permission and never overrides the kernel. Value is under investigation; no improvement claim.
 
 ## keeping it honest
 
@@ -47,4 +47,4 @@ Every skill is one `SKILL.md` with `name` and `description` front matter. Third-
 
 ## licence
 
-MIT. See [LICENSE](LICENSE).
+MIT, Copyright (c) 2026 Eve Williams. See [LICENSE](LICENSE). The vendored pstack `statechart` tool is MIT, Copyright (c) 2026 Lauren Tan; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
