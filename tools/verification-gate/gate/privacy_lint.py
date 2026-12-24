@@ -515,6 +515,12 @@ def filter_match(rule: DetectionRule, match: re.Match[str], val: str) -> bool:
             return False
         if low.startswith("git@") and match.string[match.end() : match.end() + 1] == ":":
             return False
+        before = match.string[: match.start()]
+        if before.endswith("$"):
+            return False
+        last_token_start = max(before.rfind(" "), before.rfind("\t"), before.rfind('"'), before.rfind("'")) + 1
+        if "://" in before[last_token_start:]:
+            return False
         domain = low.rsplit("@", 1)[1]
         if domain in SAFE_EMAIL_DOMAINS:
             return False
