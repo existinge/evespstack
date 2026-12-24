@@ -22,7 +22,7 @@ from gate import core, pr_review, publish_evidence  # noqa: E402
 HEAD = "a" * 40
 OLD = "b" * 40
 APP = "eveverifier[bot]"
-AGENT = "Security Reviewer <agent-b990e5da-903b-4b53-b30e-04e2c0e9b1bb>"
+AGENT = "Security Reviewer <agent-11111111-1111-1111-1111-111111111111>"
 PR = {"user": {"login": "builder[bot]"}, "head": {"sha": HEAD}}
 
 

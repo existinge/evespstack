@@ -143,7 +143,10 @@ class PrivacyLintTests(unittest.TestCase):
                 [
                     "Contact: user@example.com or bot@users.noreply.github.com",
                     "Reserved test/example emails: gate@example.test, ladder@example.test, dev@sub.example.org, qa@unit.test, ci@team.example",
-                    "Decorator call text: fn@pytest.hookimpl(tryfirst=True)",
+                    "@pytest.hookimpl(tryfirst=True)",
+                    "  @pytest.mark.parametrize('x', [1])",
+                    "wrapper()@pytest.hookimpl(tryfirst=True)",
+                    r'hook = "import pytest\n@pytest.hookimpl(hookwrapper=True)\ndef run(): pass"',
                     "SSH remote: git@github.com:example/repo.git",
                     "Env-var git URL: https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git",
                     "Template webhook: https://example.com/webhooks/00000000-0000-0000-0000-000000000000",
@@ -599,6 +602,64 @@ class PrivacyLintTests(unittest.TestCase):
             self.assertNotIn(real_looking, report_p.read_text(encoding="utf-8"))
             report = json.loads(report_p.read_text(encoding="utf-8"))
             self.assertTrue(any(f["rule_id"] == "personal_email" for f in report["findings"]))
+
+    def test_email_before_paren_caught_while_decorators_pass(self) -> None:
+        email = "".join(["jane.roe", "@", "realcompany.com"])
+        escaped_addr = "".join(["n", "@", "realcompany.com"])
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            dec_repo = init_clean_repo(base, "decorators_only")
+            (dec_repo / "decorators.py").write_text(
+                "\n".join(
+                    [
+                        "@pytest.hookimpl(tryfirst=True)",
+                        "  @pytest.mark.parametrize('x', [1])",
+                        "wrapper()@pytest.hookimpl(tryfirst=True)",
+                        r'hook = "import pytest\n@pytest.hookimpl(hookwrapper=True)\ndef run(): pass"',
+                    ]
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            git(dec_repo, "add", ".")
+            git(dec_repo, "commit", "-m", "add decorator look-alikes")
+
+            dec_res = run_cli("--root", str(dec_repo), "--policy", "public-source", "--json")
+            self.assertEqual(dec_res.returncode, privacy_lint.EXIT_OK, msg=dec_res.stderr)
+            self.assertEqual(json.loads(dec_res.stdout)["findings"], [])
+
+            mail_repo = init_clean_repo(base, "email_paren_cases")
+            (mail_repo / "contacts.txt").write_text(
+                f"{email}(work)\n{email} (work)\n{email}\n\\\\{escaped_addr}\n",
+                encoding="utf-8",
+            )
+            git(mail_repo, "add", ".")
+            git(mail_repo, "commit", "-m", "add email paren and line-end cases")
+
+            report_p = base / "email-paren-report.json"
+            mail_res = run_cli(
+                "--root",
+                str(mail_repo),
+                "--policy",
+                "public-source",
+                "--report",
+                str(report_p),
+            )
+            self.assertEqual(mail_res.returncode, privacy_lint.EXIT_FINDINGS)
+            report_text = report_p.read_text(encoding="utf-8")
+            self.assertNotIn(email, report_text)
+            self.assertNotIn(escaped_addr, report_text)
+            self.assertNotIn(email, mail_res.stdout + mail_res.stderr)
+            report = json.loads(report_text)
+            tree_locs = {
+                f["location"]
+                for f in report["findings"]
+                if f["scope"] == "current_tree" and f["rule_id"] == "personal_email"
+            }
+            self.assertEqual(
+                tree_locs,
+                {"contacts.txt:1", "contacts.txt:2", "contacts.txt:3", "contacts.txt:4"},
+            )
 
     def test_text_allowlist_pbkdf2_stable_across_two_ephemeral_runs(self) -> None:
         vals = synthetic_values()
