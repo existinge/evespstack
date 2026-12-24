@@ -45,7 +45,7 @@ hash** it inspected. A change may land only when:
 ### The runner (all five checks)
 
 ```powershell
-pwsh -NoProfile -File C:\Users\exist\OpenBot\Shared\projects\verification-gate\formal\run_formal.ps1
+pwsh -NoProfile -File tools/verification-gate/formal/run_formal.ps1
 ```
 
 ```text
@@ -71,7 +71,7 @@ changes after verification** -> merge on a stale or mismatched PASS.
 ### The runner self-tests (fail closed)
 
 ```powershell
-pwsh -NoProfile -File C:\Users\exist\OpenBot\Shared\projects\verification-gate\formal\tests\runner_selftest.ps1
+pwsh -NoProfile -File tools/verification-gate/formal/tests/runner_selftest.ps1
 ```
 
 ```text

@@ -224,9 +224,12 @@ neighbouring `lakefile.lean`/`lakefile.toml`/`lean-toolchain` cannot be
 discovered and run, and it refuses a file whose code uses evaluation. That
 refusal is a heuristic, not a sandbox: treat the compile step itself as
 untrusted. The toolchain comes from the environment when not local: `LEAN_SYSROOT`
-(Lean 4.34.1), `OPENBOT_MISE` and `MISE_DATA_DIR` (TLC + Java via mise). The CI
-job `formal-models` runs the TRUSTED base revision's copy of the runner; the
-pre-push hook runs it too (skip deliberately with `VERIFICATION_SKIP_FORMAL=1`).
+(Lean 4.34.1), and `OPENBOT_MISE` plus `MISE_DATA_DIR` (or `OPENBOT_MISE_DATA`)
+for TLC + Java via mise. When those are unset the runner falls back to the
+pilot toolchain stored beside the OpenBot shared tree, so a checkout there
+needs no machine-specific path. The CI job `formal-models` runs the TRUSTED
+base revision's copy of the runner; the pre-push hook runs it too (skip
+deliberately with `VERIFICATION_SKIP_FORMAL=1`).
 
 ## Known limits of the real gate (unmodeled)
 

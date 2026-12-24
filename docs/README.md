@@ -10,7 +10,7 @@ evespstack/
   .cursor-plugin/         Cursor adapter metadata
   skills/                 one folder per skill, each a single SKILL.md
   agents/                 the agent roster we run
-  docs/                   this guide
+  docs/                   this guide, runtime-wiring.md, skill-manifest.md
   assets/                 logo and other static files
 ```
 
