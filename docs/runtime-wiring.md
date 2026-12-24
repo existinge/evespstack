@@ -1,21 +1,21 @@
 # runtime wiring
 
-How a skill actually fires in OpenBot, and what Phase 1 wired.
+How a skill fires in OpenBot, and what Phase 1 wired. Every modified seat carries a runtime load receipt.
 
 ## what makes a skill fire
 
-A skill is only read when four things line up. A missing one leaves it installed and silent (38 of the 60 pstack skills were never loaded by 2026-12-24).
+Four things line up; a missing one leaves the skill installed and silent.
 
-1. **Install** - the body sits at `<seat>/.agents/skills/<name>/SKILL.md`. Source: `Shared\_cursor-plugins\pstack\skills\<name>` for P-Stack leaf skills, `skills/` here for fleet-authored ones. Copies stay identical to source.
-2. **Pointer line** - one line in the seat's `AGENTS.md`: a path, never a pasted body. This is the only reliable trigger.
-3. **Routine brief** - when a routine wakes the seat, its task text names the skill.
-4. **Load check** - a matching job must produce a row in `agent_usage_skill_loads`. A wire-up that never loads is not done.
+1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`. Source: `Shared\_cursor-plugins\pstack\skills\<name>` for P-Stack leaf skills, `skills/` here for fleet-authored. Copies stay identical to source.
+2. **Pointer line** - one path line in the seat's `AGENTS.md`. The only reliable trigger.
+3. **Routine brief** - a routine's task text names the skill.
+4. **Load check** - the matching job must produce a row in `agent_usage_skill_loads`.
 
-Cost rule: pointer not payload; the static prompt prefix changes once and stays byte-identical; the body is read on demand.
+Pointer not payload; the static prompt prefix stays byte-identical; the body is read on demand.
 
 ```mermaid
 flowchart LR
-  A[AGENTS.md pointer line] --> B[seat starts matching job]
+  A[AGENTS.md pointer] --> B[matching job]
   B --> C[reads .agents/skills/name/SKILL.md]
   C --> D[agent_usage_skill_loads row]
   D --> E{loaded?}
@@ -25,7 +25,7 @@ flowchart LR
 
 ## fleet override (in force)
 
-OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank every third-party skill. Sends, posts, deploys, spending and deletions wait for Eve; every merge waits for Eve; session phrases do not waive either rule. P-Stack's `poteto-mode` is **not wired** on any send/merge seat and stays an uninstalled read-only reference.
+OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank every third-party skill. Sends, posts, deploys, spending and deletions wait for Eve; every merge waits for Eve. P-Stack's `poteto-mode` is **not wired** and stays a read-only reference.
 
 ## Phase 1 seats and pointer lines (2026-12-24)
 
@@ -40,27 +40,27 @@ OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank e
 | Lint Desk | no-prose | Before you write a finding, read .agents/skills/no-prose/SKILL.md. |
 | Repair Desk | correct, principle-fix-root-causes | Before you propose a fix, read .agents/skills/correct/SKILL.md and .agents/skills/principle-fix-root-causes/SKILL.md. |
 
-Wiring is done by Dr Eggbot; runtime receipts are collected by Bot Improver.
+Wiring by Dr Eggbot; receipts collected by Bot Improver.
 
 ## evidence / results
 
-Baseline load counts before Phase 1 wiring (DB window 2026-12-21T20:42Z to 2026-12-24T18:37Z; 192 loads fleet-wide). `sha256` is the skill's `SKILL.md` hash, first 12 hex.
+One representative synthetic job ran on each seat (no repo change, no external action). All eight produced a real load row. UTC timestamps, 2026-12-24.
 
-| skill | source | sha256 | loads (baseline) | status |
-| --- | --- | --- | --- | --- |
-| blast-radius | pstack | 995aa236b0c8 | 2 | wired, awaiting receipt |
-| interrogate | pstack | ee7af3c8d69a | 1 | wired, awaiting receipt |
-| correct | pstack | 751860d7e5d0 | 2 | wired, awaiting receipt |
-| no-prose | pstack | 2796d3c517f4 | 2 | wired, awaiting receipt |
-| principle-fix-root-causes | pstack | aa0ef56463f8 | 1 | wired, awaiting receipt |
-| create-verification-skill | pstack | 106cd3c3edb1 | 0 | wired (conditional), awaiting receipt |
+| skill | source | sha256 | seat (receipt, UTC) |
+| --- | --- | --- | --- |
+| blast-radius | pstack | 995aa236b0c8 | Forge 18:40:43; Change Reviewer 18:40:39; QA Tester 18:40:40 |
+| interrogate | pstack | ee7af3c8d69a | Bug Fixer 18:40:39; QA Tester 18:40:40 |
+| correct | pstack | 751860d7e5d0 | Bug Fixer 18:40:39; Security Reviewer 18:42:20; Repair Desk 18:40:44 |
+| no-prose | pstack | 2796d3c517f4 | Lint Desk 18:40:40 |
+| principle-fix-root-causes | pstack | aa0ef56463f8 | Repair Desk 18:40:44 |
+| create-verification-skill | pstack | 106cd3c3edb1 | PR Shepherd 18:40:38 |
+
+8 of 8 modified seats loaded a wired skill. `maintain-verification-skill` stayed conditional and was not wired.
 
 ## synthetic demo (reproducible)
 
-Acceptance for one seat, without changing the task:
-
-1. Send the seat one representative matching job (e.g. Change Reviewer: "review this one-file diff").
-2. Query the receipt: `sqlite3 openbot.db "select skill,occurred_at from agent_usage_skill_loads where agent_id='<id>' order by occurred_at desc limit 5"`.
+1. Send the seat one representative matching job.
+2. Query the receipt: `select skill,occurred_at from agent_usage_skill_loads where agent_id='<id>' order by occurred_at desc`.
 3. Pass = a new row for the wired skill after the job; fail = no row, then fix the pointer and rerun.
 
-The metric is a load after a matching job, not a performance or improvement claim.
+The metric is a load after a matching job, not a performance claim.
