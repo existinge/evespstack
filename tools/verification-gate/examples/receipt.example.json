@@ -2,7 +2,7 @@
   "schema": "verification-gate/receipt@2",
   "repo": "git@github.com:example/repo.git",
   "commit": "0123456789abcdef0123456789abcdef01234567",
-  "verifier": "SRE <agent-be5e46b2-0767-427d-9afe-1f7403bde4f3>",
+  "verifier": "SRE <agent-00000000-0000-0000-0000-000000000000>",
   "method": "TLA+/TLC model check + manual review",
   "timestamp": "2026-12-22T12:00:00Z",
   "verdict": "PASS",

@@ -1,0 +1,62 @@
+name: privacy-lint
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the trusted target branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+          path: trusted
+
+      - name: Check out the PR head as untrusted data only
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: refs/pull/${{ github.event.pull_request.number }}/head
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: false
+          path: head
+
+      - name: Fetch all remote branches and tags into head and verify exact SHAs
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C head fetch --no-prune origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+          git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C head checkout --detach "$HEAD_SHA"
+          actual_head="$(git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C head rev-parse HEAD)"
+          if [ "$actual_head" != "$HEAD_SHA" ]; then
+            echo "privacy-lint: NOT SCANNED (head_sha_mismatch)" >&2
+            exit 3
+          fi
+          git -c core.hooksPath=/dev/null -c core.fsmonitor=false -C head rev-parse --verify "${BASE_SHA}^{commit}" >/dev/null
+
+      - name: Run privacy-lint from trusted target branch against PR head
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [ ! -f "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/privacy_lint.py" ] || [ ! -f "$GITHUB_WORKSPACE/trusted/.repo-hygiene/privacy-policy.json" ]; then
+            echo "privacy-lint: NOT SCANNED (missing_trusted_scanner_or_policy)" >&2
+            exit 3
+          fi
+          python3 -I -B "$GITHUB_WORKSPACE/trusted/tools/verification-gate/gate/privacy_lint.py" \
+            --root "$GITHUB_WORKSPACE/head" \
+            --config-dir "$GITHUB_WORKSPACE/trusted" \
+            --policy public-source \
+            --base-ref "$BASE_SHA" \
+            --report "$RUNNER_TEMP/privacy-lint-report.json"

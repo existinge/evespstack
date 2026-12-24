@@ -1,0 +1,26 @@
+name: privacy-lint-unit-tests
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  privacy-lint-unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the PR head
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+          submodules: false
+
+      - name: Run privacy-lint unit tests
+        run: |
+          python3 -I -B -m unittest discover -s tools/verification-gate/tests -p "test_privacy_lint.py" -v
