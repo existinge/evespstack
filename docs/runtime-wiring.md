@@ -1,12 +1,12 @@
 # runtime wiring
 
-How a skill fires in OpenBot, and what Phase 1 wired. Every modified seat carries a runtime load receipt.
+How a skill fires in OpenBot, and what Phase 1 wired. Every modified seat carries a load receipt.
 
 ## what makes a skill fire
 
 Four things line up; a missing one leaves the skill installed and silent.
 
-1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`. Source: `Shared\_cursor-plugins\pstack\skills\<name>` for P-Stack leaf skills, `skills/` here for fleet-authored. Copies stay identical to source.
+1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`. Source: `Shared\_cursor-plugins\pstack\skills\<name>` for P-Stack leaf skills, `skills/` for fleet-authored. Copies stay identical.
 2. **Pointer line** - one path line in the seat's `AGENTS.md`. The only reliable trigger.
 3. **Routine brief** - a routine's task text names the skill.
 4. **Load check** - the matching job must produce a row in `agent_usage_skill_loads`.
@@ -25,26 +25,26 @@ flowchart LR
 
 ## fleet override (in force)
 
-OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank every third-party skill. Sends, posts, deploys, spending and deletions wait for Eve; every merge waits for Eve. P-Stack's `poteto-mode` is **not wired** and stays a read-only reference.
+OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank every third-party skill. Sends, posts, deploys, spending, deletions and every merge wait for Eve. P-Stack's `poteto-mode` is **not wired**; read-only reference.
 
 ## Phase 1 seats and pointer lines (2026-12-24)
 
-| seat | skill(s) added | pointer line in AGENTS.md |
+| seat | Phase-1 skills (approved) | pointer line in AGENTS.md |
 | --- | --- | --- |
-| Forge | blast-radius | Before you start a non-trivial change, read .agents/skills/blast-radius/SKILL.md. |
-| Change Reviewer | blast-radius | Before you approve a diff, read .agents/skills/blast-radius/SKILL.md. |
+| Forge | blast-radius (carried) | Before you start a non-trivial change, read .agents/skills/blast-radius/SKILL.md. |
+| Change Reviewer | blast-radius (carried) | Before you approve a diff, read .agents/skills/blast-radius/SKILL.md. |
 | Bug Fixer | interrogate, correct | Before you fix a reported failure, read .agents/skills/interrogate/SKILL.md and .agents/skills/correct/SKILL.md. |
 | Security Reviewer | correct | Before you review for security, read .agents/skills/correct/SKILL.md. |
 | QA Tester | blast-radius, interrogate | Before you pass or fail a release, read .agents/skills/blast-radius/SKILL.md and .agents/skills/interrogate/SKILL.md. |
-| PR Shepherd | create-verification-skill | If a repo has no scripted proof, read .agents/skills/create-verification-skill/SKILL.md. |
+| PR Shepherd | create-verification-skill (carried); maintain-verification-skill (conditional) | If a repo has no scripted proof, read .agents/skills/create-verification-skill/SKILL.md. |
 | Lint Desk | no-prose | Before you write a finding, read .agents/skills/no-prose/SKILL.md. |
 | Repair Desk | correct, principle-fix-root-causes | Before you propose a fix, read .agents/skills/correct/SKILL.md and .agents/skills/principle-fix-root-causes/SKILL.md. |
 
-Wiring by Dr Eggbot; receipts collected by Bot Improver.
+Wiring by Dr Eggbot; receipts by Bot Improver. New installs: Bug Fixer (interrogate, correct), Security Reviewer (correct), QA Tester (blast-radius, interrogate), Lint Desk (no-prose), Repair Desk (correct, principle-fix-root-causes). Forge, Change Reviewer and PR Shepherd already carried their skill; other seat pointers are unchanged.
 
 ## evidence / results
 
-One representative synthetic job ran on each seat (no repo change, no external action). All eight produced a real load row. UTC timestamps, 2026-12-24.
+One synthetic job ran on each seat (no repo change, no external action); all eight produced a real load row. UTC 2026-12-24.
 
 | skill | source | sha256 | seat (receipt, UTC) |
 | --- | --- | --- | --- |
@@ -55,7 +55,7 @@ One representative synthetic job ran on each seat (no repo change, no external a
 | principle-fix-root-causes | pstack | aa0ef56463f8 | Repair Desk 18:40:44 |
 | create-verification-skill | pstack | 106cd3c3edb1 | PR Shepherd 18:40:38 |
 
-8 of 8 modified seats loaded a wired skill. `maintain-verification-skill` stayed conditional and was not wired.
+8 of 8 modified seats loaded a wired skill. `maintain-verification-skill` and the formal family stayed conditional, out of scope.
 
 ## synthetic demo (reproducible)
 
