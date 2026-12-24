@@ -35,8 +35,12 @@ from typing import Any
 
 POLICY_SCHEMA = "privacy-lint/policy@1"
 ALLOWLIST_SCHEMA = "privacy-lint/allowlist@1"
+INCIDENTS_SCHEMA = "privacy-lint/incidents@1"
 REPORT_SCHEMA = "privacy-lint/report@1"
 RECEIPT_SCHEMA = "privacy-lint/receipt@1"
+
+PBKDF2_MIN_ITERATIONS = 200_000
+PBKDF2_DEFAULT_ITERATIONS = 600_000
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -216,8 +220,19 @@ SENSITIVE_PATH_HINT_RE = re.compile(
 )
 
 ALLOWED_ALLOWLIST_PATH_RE = re.compile(r"^[A-Za-z0-9._/@:-]+$")
+INCIDENT_ID_RE = re.compile(r"^[A-Za-z0-9._-]{3,64}$")
+ISO_UTC_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+PBKDF2_HASH_RE = re.compile(r"^pbkdf2-sha256:(\d+):([0-9a-f]{32,64}):([0-9a-f]{64})$")
 HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
+LIVE_PROBE_BAD_PHRASES = (
+    "signature refused",
+    "invalid signature",
+    "unauthorized",
+    "forbidden",
+    "401",
+    "403",
+)
 
 
 @dataclass(frozen=True)
@@ -429,6 +444,55 @@ def keyed_hmac(key_bytes: bytes, namespace: str, value: str) -> str:
 
 def sha256_bytes(data: bytes) -> str:
     return f"sha256:{hashlib.sha256(data).hexdigest()}"
+
+
+def make_salted_match_hash(
+    category: str,
+    scope: str,
+    location: str,
+    matched_value: str,
+    iterations: int = PBKDF2_DEFAULT_ITERATIONS,
+    salt_hex: str | None = None,
+) -> str:
+    if iterations < PBKDF2_MIN_ITERATIONS:
+        raise PrivacyLintConfigError("pbkdf2_iterations_too_low")
+    if salt_hex is None:
+        salt = secrets.token_bytes(16)
+    else:
+        if len(salt_hex) < 32 or len(salt_hex) > 64 or not re.fullmatch(r"[0-9a-f]+", salt_hex):
+            raise PrivacyLintConfigError("invalid_pbkdf2_salt")
+        salt = bytes.fromhex(salt_hex)
+    payload = f"{category}\0{scope}\0{location}\0{matched_value}".encode("utf-8", errors="surrogateescape")
+    digest = hashlib.pbkdf2_hmac("sha256", payload, salt, iterations).hex()
+    return f"pbkdf2-sha256:{iterations}:{salt.hex()}:{digest}"
+
+
+def is_valid_pbkdf2_hash(match_hash: str) -> bool:
+    m = PBKDF2_HASH_RE.match(match_hash)
+    if not m:
+        return False
+    iterations = int(m.group(1))
+    return iterations >= PBKDF2_MIN_ITERATIONS
+
+
+def verify_salted_match_hash(
+    match_hash: str,
+    category: str,
+    scope: str,
+    location: str,
+    matched_value: str,
+) -> bool:
+    m = PBKDF2_HASH_RE.match(match_hash)
+    if not m:
+        return False
+    iterations = int(m.group(1))
+    if iterations < PBKDF2_MIN_ITERATIONS:
+        return False
+    salt = bytes.fromhex(m.group(2))
+    expected_hex = m.group(3)
+    payload = f"{category}\0{scope}\0{location}\0{matched_value}".encode("utf-8", errors="surrogateescape")
+    computed = hashlib.pbkdf2_hmac("sha256", payload, salt, iterations).hex()
+    return hmac.compare_digest(computed, expected_hex)
 
 
 def load_key(key_file: str | None) -> tuple[bytes, str]:
@@ -712,6 +776,7 @@ def load_policy(
 def validate_allowlist_entry(
     entry: Any,
     forbidden_categories: set[str],
+    key_mode: str = "ephemeral",
 ) -> dict[str, str]:
     if not isinstance(entry, dict):
         raise PrivacyLintConfigError("allowlist_entry_not_object")
@@ -747,11 +812,13 @@ def validate_allowlist_entry(
         if not (match_hash.startswith("sha256:") and HEX64_RE.match(match_hash.split(":", 1)[1])):
             raise PrivacyLintConfigError("allowlist_invalid_binary_hash")
     else:
-        if not (
-            match_hash.startswith("hmac-sha256:")
-            and HEX64_RE.match(match_hash.split(":", 1)[1])
-        ):
-            raise PrivacyLintConfigError("allowlist_invalid_fingerprint")
+        if is_valid_pbkdf2_hash(match_hash):
+            pass
+        elif match_hash.startswith("hmac-sha256:") and HEX64_RE.match(match_hash.split(":", 1)[1]):
+            if key_mode == "ephemeral":
+                raise PrivacyLintConfigError("allowlist_hmac_requires_explicit_key")
+        else:
+            raise PrivacyLintConfigError("allowlist_invalid_match_hash")
     return {
         "category": category,
         "scope": scope,
@@ -766,6 +833,7 @@ def load_allowlist(
     config_root: Path,
     explicit_allowlist_file: str | None,
     forbidden_categories: set[str],
+    key_mode: str = "ephemeral",
 ) -> tuple[list[dict[str, str]], Path | None]:
     if explicit_allowlist_file:
         path = Path(explicit_allowlist_file).resolve()
@@ -784,17 +852,146 @@ def load_allowlist(
     entries = raw.get("entries")
     if not isinstance(entries, list):
         raise PrivacyLintConfigError("invalid_allowlist_entries")
-    validated = [validate_allowlist_entry(e, forbidden_categories) for e in entries]
+    validated = [validate_allowlist_entry(e, forbidden_categories, key_mode=key_mode) for e in entries]
     return validated, path
+
+
+def validate_incident_entry(entry: Any) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise PrivacyLintConfigError("incident_entry_not_object")
+    required = ("incident_id", "state", "category", "scope", "commit", "location", "match_hash", "reason", "recorded_by")
+    for key in required:
+        val = entry.get(key)
+        if not isinstance(val, str) or not val.strip():
+            raise PrivacyLintConfigError(f"incident_missing_{key}")
+    incident_id = entry["incident_id"].strip()
+    state = entry["state"].strip()
+    category = entry["category"].strip()
+    scope = entry["scope"].strip()
+    commit = entry["commit"].strip().lower()
+    location = entry["location"].strip()
+    match_hash = entry["match_hash"].strip()
+    reason = entry["reason"].strip()
+    recorded_by = entry["recorded_by"].strip()
+
+    if not INCIDENT_ID_RE.match(incident_id):
+        raise PrivacyLintConfigError("incident_invalid_id")
+    if state not in ("open", "revoked"):
+        raise PrivacyLintConfigError("incident_invalid_state")
+    if category not in ALL_CATEGORIES:
+        raise PrivacyLintConfigError("incident_invalid_category")
+    if scope not in ("history_and_refs", "metadata"):
+        raise PrivacyLintConfigError("incident_history_scope_only")
+    if not SHA40_RE.match(commit):
+        raise PrivacyLintConfigError("incident_invalid_commit")
+    if any(ch in location for ch in ("*", "?", "[", "]", "{", "}", "\\")):
+        raise PrivacyLintConfigError("incident_wildcard_forbidden")
+    if location.endswith("/") or location in (".", "..") or "/../" in location or location.startswith("../"):
+        raise PrivacyLintConfigError("incident_folder_or_traversal_forbidden")
+    if not location.startswith(f"commit:{commit[:12]}:") or not ALLOWED_ALLOWLIST_PATH_RE.match(location):
+        raise PrivacyLintConfigError("incident_invalid_location")
+    if not is_valid_pbkdf2_hash(match_hash):
+        raise PrivacyLintConfigError("incident_invalid_match_hash")
+    if len(reason) < 8:
+        raise PrivacyLintConfigError("incident_reason_too_short")
+    if len(recorded_by) < 2:
+        raise PrivacyLintConfigError("incident_recorded_by_too_short")
+
+    revocation_proof: dict[str, str] | None = None
+    if state == "revoked":
+        proof = entry.get("revocation_proof")
+        if not isinstance(proof, dict):
+            raise PrivacyLintConfigError("incident_missing_revocation_proof")
+        proof_fields = ("issuer", "issuer_state", "probe_result", "verified_at", "verified_by", "evidence_ref")
+        cleaned_proof: dict[str, str] = {}
+        for pkey in proof_fields:
+            pval = proof.get(pkey)
+            if not isinstance(pval, str) or not pval.strip():
+                raise PrivacyLintConfigError(f"incident_revocation_proof_missing_{pkey}")
+            cleaned_proof[pkey] = pval.strip()
+        if len(cleaned_proof["issuer"]) < 2 or len(cleaned_proof["issuer_state"]) < 4:
+            raise PrivacyLintConfigError("incident_revocation_proof_incomplete")
+        if len(cleaned_proof["probe_result"]) < 4 or len(cleaned_proof["evidence_ref"]) < 4:
+            raise PrivacyLintConfigError("incident_revocation_proof_incomplete")
+        if len(cleaned_proof["verified_by"]) < 2 or not ISO_UTC_RE.match(cleaned_proof["verified_at"]):
+            raise PrivacyLintConfigError("incident_revocation_proof_invalid_timestamp")
+        probe_low = cleaned_proof["probe_result"].lower()
+        if any(bad in probe_low for bad in LIVE_PROBE_BAD_PHRASES):
+            raise PrivacyLintConfigError("incident_revocation_proof_still_live")
+        revocation_proof = cleaned_proof
+
+    return {
+        "incident_id": incident_id,
+        "state": state,
+        "category": category,
+        "scope": scope,
+        "commit": commit,
+        "location": location,
+        "match_hash": match_hash,
+        "reason": reason,
+        "recorded_by": recorded_by,
+        "revocation_proof": revocation_proof,
+    }
+
+
+def load_incidents(
+    config_root: Path,
+    explicit_incidents_file: str | None,
+) -> tuple[list[dict[str, Any]], Path | None]:
+    if explicit_incidents_file:
+        path = Path(explicit_incidents_file).resolve()
+        if not path.is_file():
+            raise PrivacyLintConfigError("missing_incidents_file")
+    else:
+        path = (config_root / ".repo-hygiene" / "privacy-incidents.json").resolve()
+        if not path.is_file():
+            return [], None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise PrivacyLintConfigError("invalid_incidents_json") from exc
+    if not isinstance(raw, dict) or raw.get("schema") != INCIDENTS_SCHEMA:
+        raise PrivacyLintConfigError("invalid_incidents_schema")
+    entries = raw.get("entries")
+    if not isinstance(entries, list):
+        raise PrivacyLintConfigError("invalid_incidents_entries")
+    return [validate_incident_entry(e) for e in entries], path
 
 
 def run_git_bytes(repo: Path, *args: str, input_bytes: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [
+            "git",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-C",
+            str(repo),
+            *args,
+        ],
         input=input_bytes,
         capture_output=True,
         check=False,
     )
+
+
+def resolve_base_ref(repo: Path, base_ref: str) -> tuple[str, set[str]]:
+    res = run_git_bytes(repo, "rev-parse", "--verify", f"{base_ref}^{{commit}}")
+    if res.returncode != 0:
+        raise PrivacyLintConfigError("invalid_base_ref")
+    base_sha = res.stdout.decode("ascii", errors="ignore").strip().lower()
+    if not SHA40_RE.match(base_sha):
+        raise PrivacyLintConfigError("invalid_base_ref")
+    pr_list = run_git_bytes(repo, "rev-list", f"{base_sha}..HEAD")
+    if pr_list.returncode != 0:
+        raise PrivacyLintConfigError("base_ref_rev_list_failed")
+    pr_commits = {
+        line.decode("ascii", errors="ignore").strip().lower()
+        for line in pr_list.stdout.splitlines()
+        if SHA40_RE.match(line.decode("ascii", errors="ignore").strip().lower())
+    }
+    return base_sha, pr_commits
 
 
 def git_repo_state(repo: Path) -> tuple[bool, bool, str | None, str | None]:
@@ -820,12 +1017,20 @@ class Scanner:
         policy: dict[str, Any],
         allowlist: list[dict[str, str]],
         key_bytes: bytes,
+        incidents: list[dict[str, Any]] | None = None,
+        base_sha: str | None = None,
+        pr_commits: set[str] | None = None,
     ) -> None:
         self.root = root
         self.policy = policy
         self.allowlist = allowlist
+        self.incidents = incidents or []
+        self.base_sha = base_sha
+        self.pr_commits = pr_commits or set()
         self.key_bytes = key_bytes
         self.findings: list[dict[str, Any]] = []
+        self.new_findings: list[dict[str, Any]] = []
+        self.known_incidents: list[dict[str, Any]] = []
         self.review_list: list[dict[str, Any]] = []
         self.errors: list[dict[str, str]] = []
         self._seen_findings: set[tuple[str, str, str, str]] = set()
@@ -841,16 +1046,61 @@ class Scanner:
         scope: str,
         location: str,
         match_hash: str,
+        matched_value: str | None = None,
     ) -> bool:
         for entry in self.allowlist:
             if (
-                entry["category"] == category
-                and entry["scope"] == scope
-                and entry["location"] == location
-                and entry["match_hash"] == match_hash
+                entry["category"] != category
+                or entry["scope"] != scope
+                or entry["location"] != location
             ):
+                continue
+            if scope == "binaries_and_archives":
+                if hmac.compare_digest(entry["match_hash"], match_hash):
+                    return True
+                continue
+            if entry["match_hash"].startswith("pbkdf2-sha256:"):
+                if matched_value is not None and verify_salted_match_hash(
+                    entry["match_hash"],
+                    category,
+                    scope,
+                    location,
+                    matched_value,
+                ):
+                    return True
+                continue
+            if hmac.compare_digest(entry["match_hash"], match_hash):
                 return True
         return False
+
+    def _match_incident(
+        self,
+        category: str,
+        scope: str,
+        location: str,
+        matched_value: str,
+        commit_sha: str | None,
+    ) -> dict[str, Any] | None:
+        if commit_sha is None or scope not in ("history_and_refs", "metadata"):
+            return None
+        if commit_sha in self.pr_commits:
+            return None
+        for entry in self.incidents:
+            if (
+                entry["category"] == category
+                and entry["scope"] == scope
+                and entry["commit"] == commit_sha
+                and entry["location"] == location
+                and verify_salted_match_hash(
+                    entry["match_hash"],
+                    category,
+                    scope,
+                    location,
+                    matched_value,
+                )
+            ):
+                return entry
+        return None
 
     def _status_for_finding(
         self,
@@ -858,15 +1108,25 @@ class Scanner:
         scope: str,
         location: str,
         fingerprint: str,
+        matched_value: str,
     ) -> str:
         forbidden = set(self.policy.get("allowlist_forbidden_categories", ["confirmed_secret"]))
-        if category not in forbidden and self._is_allowlisted(category, scope, location, fingerprint):
+        if category not in forbidden and self._is_allowlisted(
+            category, scope, location, fingerprint, matched_value=matched_value
+        ):
             return "allowlisted"
         if category in set(self.policy["block_categories"]):
             return "blocked" if category == "confirmed_secret" else "unreviewed"
         if category in set(self.policy["warn_categories"]):
             return "reported"
         return "unreviewed"
+
+    def _origin_for_finding(self, scope: str, commit_sha: str | None) -> str:
+        if commit_sha is None:
+            return "current_tree" if scope == "current_tree" else "new_in_pr"
+        if self.base_sha is not None and commit_sha in self.pr_commits:
+            return "new_in_pr"
+        return "preexisting_history"
 
     def add_finding(
         self,
@@ -876,15 +1136,19 @@ class Scanner:
         scope: str,
         location: str,
         matched_value: str,
+        commit_sha: str | None = None,
     ) -> None:
         fingerprint = keyed_hmac(self.key_bytes, category, matched_value)
         dedup = (category, scope, location, fingerprint)
         if dedup in self._seen_findings:
             return
         self._seen_findings.add(dedup)
-        status = self._status_for_finding(category, scope, location, fingerprint)
-        self.findings.append(
-            {
+        origin = self._origin_for_finding(scope, commit_sha)
+        incident = self._match_incident(category, scope, location, matched_value, commit_sha)
+        if incident is not None:
+            state = incident["state"]
+            status = "revoked_incident" if state == "revoked" else "open_incident"
+            record = {
                 "category": category,
                 "rule_id": rule_id,
                 "scope": scope,
@@ -892,8 +1156,27 @@ class Scanner:
                 "severity": severity,
                 "keyed_fingerprint": fingerprint,
                 "status": status,
+                "origin": origin,
+                "incident_id": incident["incident_id"],
+                "incident_state": state,
             }
-        )
+            self.known_incidents.append(record)
+            self.findings.append(record)
+            return
+
+        status = self._status_for_finding(category, scope, location, fingerprint, matched_value)
+        record = {
+            "category": category,
+            "rule_id": rule_id,
+            "scope": scope,
+            "location": location,
+            "severity": severity,
+            "keyed_fingerprint": fingerprint,
+            "status": status,
+            "origin": origin,
+        }
+        self.new_findings.append(record)
+        self.findings.append(record)
 
     def add_review_item(
         self,
@@ -933,7 +1216,13 @@ class Scanner:
     def add_error(self, code: str, location: str, scope: str) -> None:
         self.errors.append({"code": code, "location": location, "scope": scope})
 
-    def scan_text_blob(self, text: str, scope: str, base_location: str) -> None:
+    def scan_text_blob(
+        self,
+        text: str,
+        scope: str,
+        base_location: str,
+        commit_sha: str | None = None,
+    ) -> None:
         for line_no, line in enumerate(text.splitlines(), start=1):
             for rule, val in detect_text_matches(line):
                 self.add_finding(
@@ -943,9 +1232,15 @@ class Scanner:
                     scope=scope,
                     location=f"{base_location}:{line_no}",
                     matched_value=val,
+                    commit_sha=commit_sha,
                 )
 
-    def scan_filename(self, rel_path: str, prefix: str = "") -> str:
+    def scan_filename(
+        self,
+        rel_path: str,
+        prefix: str = "",
+        commit_sha: str | None = None,
+    ) -> str:
         safe_path = sanitize_path(rel_path, self.key_bytes)
         loc = f"{prefix}{safe_path}" if prefix else safe_path
         norm = rel_path.replace("\\", "/").strip("/")
@@ -958,6 +1253,7 @@ class Scanner:
                 scope="metadata",
                 location=f"path:{loc}",
                 matched_value=norm,
+                commit_sha=commit_sha,
             )
         for rule, val in detect_text_matches(norm):
             self.add_finding(
@@ -967,6 +1263,7 @@ class Scanner:
                 scope="metadata",
                 location=f"path:{loc}",
                 matched_value=val,
+                commit_sha=commit_sha,
             )
         return safe_path
 
@@ -1056,8 +1353,9 @@ class Scanner:
         data: bytes,
         scope: str,
         location_prefix: str = "",
+        commit_sha: str | None = None,
     ) -> None:
-        safe_path = self.scan_filename(rel_path, prefix=location_prefix)
+        safe_path = self.scan_filename(rel_path, prefix=location_prefix, commit_sha=commit_sha)
         full_loc = f"{location_prefix}{safe_path}" if location_prefix else safe_path
         kind = classify_binary_or_archive(rel_path, data)
         if kind is not None:
@@ -1070,7 +1368,7 @@ class Scanner:
             self.add_error("E_TEXT_FILE_TOO_LARGE", full_loc, scope)
             return
         text = data.decode("utf-8", errors="replace")
-        self.scan_text_blob(text, scope=scope, base_location=full_loc)
+        self.scan_text_blob(text, scope=scope, base_location=full_loc, commit_sha=commit_sha)
 
     def scan_current_tree(self, is_git: bool) -> None:
         paths: list[tuple[str, Path]] = []
@@ -1275,6 +1573,7 @@ class Scanner:
                         scope="metadata",
                         location=f"commit:{sha[:12]}:{field_label}",
                         matched_value=val,
+                        commit_sha=sha,
                     )
 
         self.coverage["metadata"] = {
@@ -1303,8 +1602,10 @@ class Scanner:
             self.add_error("E_GIT_LOG_RAW", "<history>", "history_and_refs")
             return
 
-        blob_first_seen: dict[str, tuple[str, str]] = {}
-        blob_order: list[str] = []
+        blob_first_seen: dict[tuple[str, bool], tuple[str, str]] = {}
+        blob_keys: list[tuple[str, bool]] = []
+        unique_oids: list[str] = []
+        seen_oids: set[str] = set()
         tokens = raw_res.stdout.split(b"\0")
         current_sha: str | None = None
         i = 0
@@ -1328,22 +1629,27 @@ class Scanner:
                     i += 2
                     if new_mode == "160000" or new_oid == ("0" * 40):
                         continue
-                    if new_oid not in blob_first_seen:
-                        blob_first_seen[new_oid] = (current_sha, path_str)
-                        blob_order.append(new_oid)
+                    in_pr = current_sha in self.pr_commits
+                    key = (new_oid, in_pr)
+                    if key not in blob_first_seen:
+                        blob_first_seen[key] = (current_sha, path_str)
+                        blob_keys.append(key)
+                    if new_oid not in seen_oids:
+                        seen_oids.add(new_oid)
+                        unique_oids.append(new_oid)
                     continue
             i += 1
 
         try:
-            blobs = self._read_git_blobs_batch(blob_order)
+            blobs = self._read_git_blobs_batch(unique_oids)
         except PrivacyLintRuntimeError as exc:
             self.add_error(exc.code, "<git-objects>", "history_and_refs")
             return
 
         scanned_blobs = 0
-        for oid in blob_order:
+        for oid, in_pr in blob_keys:
             data = blobs.get(oid)
-            sha, rel_path = blob_first_seen[oid]
+            sha, rel_path = blob_first_seen[(oid, in_pr)]
             if data is None:
                 safe_p = sanitize_path(rel_path, self.key_bytes, force_redact_basename=True)
                 self.add_error("E_MISSING_GIT_BLOB", f"commit:{sha[:12]}:{safe_p}", "history_and_refs")
@@ -1353,6 +1659,7 @@ class Scanner:
                 data,
                 scope="history_and_refs",
                 location_prefix=f"commit:{sha[:12]}:",
+                commit_sha=sha,
             )
             scanned_blobs += 1
 
@@ -1368,6 +1675,7 @@ class Scanner:
 def determine_outcome(
     scanner: Scanner,
     policy: dict[str, Any],
+    base_sha: str | None = None,
 ) -> tuple[int, str]:
     if scanner.errors:
         return EXIT_RUNTIME_ERROR, "ERROR"
@@ -1377,18 +1685,25 @@ def determine_outcome(
         cov for cov in COVERAGE_KEYS if cov in required and scanner.coverage[cov]["status"] != SCANNED
     ]
 
-    blocking_findings = [
-        f for f in scanner.findings if f["status"] in ("blocked", "unreviewed")
+    blocking_new = [
+        f for f in scanner.new_findings if f["status"] in ("blocked", "unreviewed")
     ]
     unreviewed_reviews = [
         r for r in scanner.review_list if r["status"] != "allowlisted"
+    ]
+    open_incidents = [
+        f for f in scanner.known_incidents if f["incident_state"] == "open"
     ]
     fail_on_review = bool(policy.get("fail_on_unreviewed_review_list", True))
 
     if incomplete:
         return EXIT_INCOMPLETE_SCAN, "INCOMPLETE"
-    if blocking_findings or (fail_on_review and unreviewed_reviews):
+    if blocking_new or (fail_on_review and unreviewed_reviews):
         return EXIT_FINDINGS, "FAIL"
+    if open_incidents:
+        if base_sha is None:
+            return EXIT_FINDINGS, "FAIL"
+        return EXIT_OK, "PASS_WITH_OPEN_INCIDENTS"
     return EXIT_OK, "PASS"
 
 
@@ -1397,9 +1712,11 @@ def build_report(
     policy_name: str,
     policy_path: Path,
     allowlist_path: Path | None,
+    incidents_path: Path | None,
     key_mode: str,
     head_sha: str | None,
     tree_sha: str | None,
+    base_sha: str | None,
     scanner: Scanner,
     exit_code: int,
     verdict: str,
@@ -1408,22 +1725,30 @@ def build_report(
     for finding in scanner.findings:
         cat = finding["category"]
         counts[cat] = counts.get(cat, 0) + 1
+    counts["new_findings"] = len(scanner.new_findings)
+    counts["known_open_incidents"] = sum(1 for i in scanner.known_incidents if i["incident_state"] == "open")
+    counts["known_revoked_incidents"] = sum(1 for i in scanner.known_incidents if i["incident_state"] == "revoked")
     counts["binary_or_archive_review"] = len(scanner.review_list)
     return {
         "schema": REPORT_SCHEMA,
         "timestamp": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "target_name": root.name,
+        "mode": "pr-diff" if base_sha else "full",
+        "base_ref": base_sha,
         "commit": head_sha,
         "artifacts_sha256": tree_sha,
         "policy": policy_name,
         "policy_source": policy_path.name,
         "allowlist_source": allowlist_path.name if allowlist_path else None,
+        "incidents_source": incidents_path.name if incidents_path else None,
         "key_mode": key_mode,
         "verdict": verdict,
         "exit_code": exit_code,
         "coverage": scanner.coverage,
         "counts": counts,
         "findings": scanner.findings,
+        "new_findings": scanner.new_findings,
+        "known_incidents": scanner.known_incidents,
         "review_list": scanner.review_list,
         "errors": scanner.errors,
     }
@@ -1435,6 +1760,8 @@ def build_receipt(report: dict[str, Any]) -> dict[str, Any]:
         "schema": RECEIPT_SCHEMA,
         "timestamp": report["timestamp"],
         "target_name": report["target_name"],
+        "mode": report["mode"],
+        "base_ref": report["base_ref"],
         "commit": report["commit"],
         "artifacts_sha256": report["artifacts_sha256"],
         "policy": report["policy"],
@@ -1449,7 +1776,7 @@ def build_receipt(report: dict[str, Any]) -> dict[str, Any]:
 
 def render_text_summary(report: dict[str, Any]) -> str:
     lines: list[str] = [
-        f"privacy-lint: {report['verdict']} (policy={report['policy']} exit={report['exit_code']})",
+        f"privacy-lint: {report['verdict']} (mode={report['mode']} policy={report['policy']} exit={report['exit_code']})",
         "coverage:",
     ]
     for cov_key in COVERAGE_KEYS:
@@ -1461,13 +1788,22 @@ def render_text_summary(report: dict[str, Any]) -> str:
             else f"reason={info.get('reason', 'unknown')}"
         )
         lines.append(f"  {cov_key}: {status} ({detail})")
-    if report["findings"]:
-        lines.append(f"findings ({len(report['findings'])}):")
-        for f in report["findings"]:
+    if report["new_findings"]:
+        lines.append(f"findings ({len(report['new_findings'])}):")
+        for f in report["new_findings"]:
             lines.append(
                 f"  [{f['severity']}] {f['category']} ({f['rule_id']}) "
                 f"scope={f['scope']} loc={f['location']} "
                 f"fp={f['keyed_fingerprint']} status={f['status']}"
+            )
+    if report["known_incidents"]:
+        lines.append(f"known_incidents ({len(report['known_incidents'])}):")
+        for inc in report["known_incidents"]:
+            lines.append(
+                f"  [{inc['severity']}] {inc['category']} ({inc['rule_id']}) "
+                f"incident={inc['incident_id']} state={inc['incident_state']} "
+                f"scope={inc['scope']} loc={inc['location']} "
+                f"fp={inc['keyed_fingerprint']} status={inc['status']}"
             )
     if report["review_list"]:
         lines.append(f"review_list ({len(report['review_list'])}):")
@@ -1495,10 +1831,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--config-dir",
         default=None,
-        help="trusted directory providing .repo-hygiene/privacy-policy.json and privacy-allowlist.json",
+        help="trusted directory providing .repo-hygiene/privacy-policy.json, privacy-allowlist.json, and privacy-incidents.json",
     )
     parser.add_argument("--policy-file", default=None, help="explicit path to privacy-policy.json")
     parser.add_argument("--allowlist-file", default=None, help="explicit path to privacy-allowlist.json")
+    parser.add_argument("--incidents-file", default=None, help="explicit path to privacy-incidents.json")
+    parser.add_argument(
+        "--base-ref",
+        default=None,
+        help="target branch base commit/ref for PR differential mode (blocks new findings, reports recorded base-history incidents separately)",
+    )
     parser.add_argument("--key-file", default=None, help="private key file for HMAC fingerprints")
     parser.add_argument("--report", default=None, help="write zero-leak JSON report to this path")
     parser.add_argument("--receipt", default=None, help="write zero-leak JSON receipt to this path")
@@ -1519,25 +1861,49 @@ def main(argv: list[str] | None = None) -> int:
         key_bytes, key_mode = load_key(args.key_file)
         policy, policy_path = load_policy(args.policy, config_root, args.policy_file)
         forbidden = set(policy.get("allowlist_forbidden_categories", ["confirmed_secret"]))
-        allowlist, allowlist_path = load_allowlist(config_root, args.allowlist_file, forbidden)
+        allowlist, allowlist_path = load_allowlist(
+            config_root, args.allowlist_file, forbidden, key_mode=key_mode
+        )
+        incidents, incidents_path = load_incidents(config_root, args.incidents_file)
     except PrivacyLintConfigError as exc:
         sys.stderr.write(f"privacy-lint: CONFIG_ERROR ({exc})\n")
         return EXIT_CONFIG_ERROR
 
     try:
         is_git, is_shallow, head_sha, tree_sha = git_repo_state(root)
-        scanner = Scanner(root=root, policy=policy, allowlist=allowlist, key_bytes=key_bytes)
+        base_sha: str | None = None
+        pr_commits: set[str] = set()
+        if args.base_ref:
+            if not is_git or is_shallow:
+                base_sha = None
+            else:
+                try:
+                    base_sha, pr_commits = resolve_base_ref(root, args.base_ref)
+                except PrivacyLintConfigError as exc:
+                    sys.stderr.write(f"privacy-lint: CONFIG_ERROR ({exc})\n")
+                    return EXIT_CONFIG_ERROR
+        scanner = Scanner(
+            root=root,
+            policy=policy,
+            allowlist=allowlist,
+            key_bytes=key_bytes,
+            incidents=incidents,
+            base_sha=base_sha,
+            pr_commits=pr_commits,
+        )
         scanner.scan_current_tree(is_git=is_git)
         scanner.scan_history_and_metadata(is_git=is_git, is_shallow=is_shallow)
-        exit_code, verdict = determine_outcome(scanner, policy)
+        exit_code, verdict = determine_outcome(scanner, policy, base_sha=base_sha)
         report = build_report(
             root=root,
             policy_name=args.policy,
             policy_path=policy_path,
             allowlist_path=allowlist_path,
+            incidents_path=incidents_path,
             key_mode=key_mode,
             head_sha=head_sha,
             tree_sha=tree_sha,
+            base_sha=base_sha,
             scanner=scanner,
             exit_code=exit_code,
             verdict=verdict,

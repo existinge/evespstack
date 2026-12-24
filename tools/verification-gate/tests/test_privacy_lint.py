@@ -55,6 +55,10 @@ def init_clean_repo(tmp: Path, name: str = "repo") -> Path:
         json.dumps({"schema": privacy_lint.ALLOWLIST_SCHEMA, "entries": []}, indent=2) + "\n",
         encoding="utf-8",
     )
+    (hyg / "privacy-incidents.json").write_text(
+        json.dumps({"schema": privacy_lint.INCIDENTS_SCHEMA, "entries": []}, indent=2) + "\n",
+        encoding="utf-8",
+    )
     (repo / "README.md").write_text("# Clean repo\n\nNo sensitive values here.\n", encoding="utf-8")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "initial clean commit")
@@ -595,6 +599,373 @@ class PrivacyLintTests(unittest.TestCase):
             self.assertNotIn(real_looking, report_p.read_text(encoding="utf-8"))
             report = json.loads(report_p.read_text(encoding="utf-8"))
             self.assertTrue(any(f["rule_id"] == "personal_email" for f in report["findings"]))
+
+    def test_text_allowlist_pbkdf2_stable_across_two_ephemeral_runs(self) -> None:
+        vals = synthetic_values()
+        agent_val = vals["agent_id"]
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = init_clean_repo(base, "pbkdf2_repo")
+            (repo / "receipt.json").write_text(f'{{"verifier": "{agent_val}"}}\n', encoding="utf-8")
+            git(repo, "add", "receipt.json")
+            git(repo, "commit", "-m", "add synthetic agent id fixture")
+            commit_sha = git(repo, "rev-parse", "HEAD").stdout.strip()
+
+            before = run_cli("--root", str(repo), "--policy", "public-source", "--json")
+            self.assertEqual(before.returncode, privacy_lint.EXIT_FINDINGS)
+            before_data = json.loads(before.stderr)
+            self.assertTrue(
+                any(
+                    f["location"] == "receipt.json:1" and f["status"] == "unreviewed"
+                    for f in before_data["findings"]
+                )
+            )
+
+            tree_hash = privacy_lint.make_salted_match_hash(
+                "internal_identifier",
+                "current_tree",
+                "receipt.json:1",
+                agent_val,
+                iterations=privacy_lint.PBKDF2_MIN_ITERATIONS,
+            )
+            hist_loc = f"commit:{commit_sha[:12]}:receipt.json:1"
+            hist_hash = privacy_lint.make_salted_match_hash(
+                "internal_identifier",
+                "history_and_refs",
+                hist_loc,
+                agent_val,
+                iterations=privacy_lint.PBKDF2_MIN_ITERATIONS,
+            )
+            allowlist_p = repo / ".repo-hygiene" / "privacy-allowlist.json"
+            allowlist_payload = {
+                "schema": privacy_lint.ALLOWLIST_SCHEMA,
+                "entries": [
+                    {
+                        "category": "internal_identifier",
+                        "scope": "current_tree",
+                        "location": "receipt.json:1",
+                        "match_hash": tree_hash,
+                        "reason": "Reviewed temporary fixture waiver pending synthetic swap",
+                        "reviewer": "Riemann",
+                    },
+                    {
+                        "category": "internal_identifier",
+                        "scope": "history_and_refs",
+                        "location": hist_loc,
+                        "match_hash": hist_hash,
+                        "reason": "Reviewed initial commit of temporary fixture waiver",
+                        "reviewer": "Riemann",
+                    },
+                ],
+            }
+            allowlist_text = json.dumps(allowlist_payload, indent=2) + "\n"
+            allowlist_p.write_text(allowlist_text, encoding="utf-8")
+            plain_sha = hashlib.sha256(agent_val.encode("utf-8")).hexdigest()
+            self.assertNotIn(agent_val, allowlist_text)
+            self.assertNotIn(plain_sha, allowlist_text)
+            git(repo, "add", ".repo-hygiene/privacy-allowlist.json")
+            git(repo, "commit", "-m", "add salted pbkdf2 allowlist entries")
+
+            r1 = run_cli("--root", str(repo), "--policy", "public-source", "--json")
+            r2 = run_cli("--root", str(repo), "--policy", "public-source", "--json")
+            self.assertEqual(r1.returncode, privacy_lint.EXIT_OK, msg=r1.stderr)
+            self.assertEqual(r2.returncode, privacy_lint.EXIT_OK, msg=r2.stderr)
+            d1 = json.loads(r1.stdout)
+            d2 = json.loads(r2.stdout)
+            self.assertEqual(d1["key_mode"], "ephemeral")
+            self.assertEqual(d2["key_mode"], "ephemeral")
+            self.assertTrue(all(f["status"] == "allowlisted" for f in d1["findings"]))
+            self.assertTrue(all(f["status"] == "allowlisted" for f in d2["findings"]))
+            fp1 = {f["keyed_fingerprint"] for f in d1["findings"]}
+            fp2 = {f["keyed_fingerprint"] for f in d2["findings"]}
+            self.assertNotEqual(fp1, fp2)
+
+            other_agent = "".join(["agent-", "11223344-5566-7788-99aa-bbccddeeff00"])
+            (repo / "receipt.json").write_text(f'{{"verifier": "{other_agent}"}}\n', encoding="utf-8")
+            changed = run_cli("--root", str(repo), "--policy", "public-source")
+            self.assertEqual(changed.returncode, privacy_lint.EXIT_FINDINGS)
+            (repo / "receipt.json").write_text(f'{{"verifier": "{agent_val}"}}\n', encoding="utf-8")
+
+            bad_hashes = [
+                f"sha256:{plain_sha}",
+                f"pbkdf2-sha256:1000:{'0' * 32}:{'a' * 64}",
+                f"hmac-sha256:{'b' * 64}",
+            ]
+            for idx, bad_hash in enumerate(bad_hashes):
+                bad_file = base / f"bad-text-allow-{idx}.json"
+                bad_file.write_text(
+                    json.dumps(
+                        {
+                            "schema": privacy_lint.ALLOWLIST_SCHEMA,
+                            "entries": [
+                                {
+                                    "category": "internal_identifier",
+                                    "scope": "current_tree",
+                                    "location": "receipt.json:1",
+                                    "match_hash": bad_hash,
+                                    "reason": "Must be rejected by config validation",
+                                    "reviewer": "Riemann",
+                                }
+                            ],
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                bad_res = run_cli(
+                    "--root",
+                    str(repo),
+                    "--policy",
+                    "public-source",
+                    "--allowlist-file",
+                    str(bad_file),
+                )
+                self.assertEqual(bad_res.returncode, privacy_lint.EXIT_CONFIG_ERROR, msg=f"bad_hash {idx}")
+
+    def test_known_open_incidents_vs_new_pr_findings_and_revocation_proof(self) -> None:
+        vals = synthetic_values()
+        webhook = vals["webhook_openbot"]
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = init_clean_repo(base, "incident_repo")
+            (repo / "legacy.txt").write_text(webhook + "\n", encoding="utf-8")
+            git(repo, "add", "legacy.txt")
+            git(repo, "commit", "-m", "historical exposure commit")
+            exposure_sha = git(repo, "rev-parse", "HEAD").stdout.strip()
+
+            (repo / "legacy.txt").unlink()
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "remove exposed line from latest tree")
+
+            inc_loc = f"commit:{exposure_sha[:12]}:legacy.txt:1"
+            inc_hash = privacy_lint.make_salted_match_hash(
+                "confirmed_secret",
+                "history_and_refs",
+                inc_loc,
+                webhook,
+                iterations=privacy_lint.PBKDF2_MIN_ITERATIONS,
+            )
+            open_incident = {
+                "incident_id": "INC-2026-12-24-SYNTH-WEBHOOK",
+                "state": "open",
+                "category": "confirmed_secret",
+                "scope": "history_and_refs",
+                "commit": exposure_sha,
+                "location": inc_loc,
+                "match_hash": inc_hash,
+                "reason": "Known historical webhook exposure awaiting revocation",
+                "recorded_by": "Security Reviewer",
+            }
+            inc_path = repo / ".repo-hygiene" / "privacy-incidents.json"
+            inc_path.write_text(
+                json.dumps({"schema": privacy_lint.INCIDENTS_SCHEMA, "entries": [open_incident]}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            git(repo, "add", ".repo-hygiene/privacy-incidents.json")
+            git(repo, "commit", "-m", "record open historical incident on target branch")
+            base_sha = git(repo, "rev-parse", "HEAD").stdout.strip()
+
+            trusted = base / "trusted"
+            shutil.copytree(repo / ".repo-hygiene", trusted / ".repo-hygiene")
+
+            full_res = run_cli(
+                "--root",
+                str(repo),
+                "--config-dir",
+                str(trusted),
+                "--policy",
+                "public-source",
+                "--json",
+            )
+            self.assertEqual(full_res.returncode, privacy_lint.EXIT_FINDINGS)
+            full_data = json.loads(full_res.stderr)
+            self.assertEqual(full_data["verdict"], "FAIL")
+            self.assertEqual(full_data["new_findings"], [])
+            self.assertEqual(len(full_data["known_incidents"]), 1)
+            self.assertEqual(full_data["known_incidents"][0]["incident_state"], "open")
+            self.assertEqual(full_data["known_incidents"][0]["status"], "open_incident")
+
+            git(repo, "checkout", "-b", "clean-pr")
+            (repo / "feature.txt").write_text("clean new feature line\n", encoding="utf-8")
+            git(repo, "add", "feature.txt")
+            git(repo, "commit", "-m", "add clean feature")
+            clean_pr = run_cli(
+                "--root",
+                str(repo),
+                "--config-dir",
+                str(trusted),
+                "--policy",
+                "public-source",
+                "--base-ref",
+                base_sha,
+                "--json",
+            )
+            self.assertEqual(clean_pr.returncode, privacy_lint.EXIT_OK, msg=clean_pr.stderr)
+            clean_data = json.loads(clean_pr.stdout)
+            self.assertEqual(clean_data["verdict"], "PASS_WITH_OPEN_INCIDENTS")
+            self.assertEqual(clean_data["new_findings"], [])
+            self.assertEqual(len(clean_data["known_incidents"]), 1)
+            for cov in privacy_lint.COVERAGE_KEYS:
+                self.assertEqual(clean_data["coverage"][cov]["status"], "SCANNED")
+
+            git(repo, "checkout", "-b", "reintroduce-pr", base_sha)
+            (repo / "reintroduced.txt").write_text(webhook + "\n", encoding="utf-8")
+            git(repo, "add", "reintroduced.txt")
+            git(repo, "commit", "-m", "reintroduce identical blob in PR history")
+            (repo / "reintroduced.txt").unlink()
+            git(repo, "add", "-A")
+            git(repo, "commit", "-m", "delete reintroduced blob before PR head")
+            reintro_res = run_cli(
+                "--root",
+                str(repo),
+                "--config-dir",
+                str(trusted),
+                "--policy",
+                "public-source",
+                "--base-ref",
+                base_sha,
+                "--json",
+            )
+            self.assertEqual(reintro_res.returncode, privacy_lint.EXIT_FINDINGS)
+            reintro_data = json.loads(reintro_res.stderr)
+            self.assertTrue(
+                any(f["origin"] == "new_in_pr" and f["rule_id"] == "webhook_openbot" for f in reintro_data["new_findings"])
+            )
+
+            reintro_sha = git(repo, "rev-parse", "HEAD~1").stdout.strip()
+            forged_loc = f"commit:{reintro_sha[:12]}:reintroduced.txt:1"
+            forged_entry = dict(
+                open_incident,
+                incident_id="INC-FORGED-BY-PR",
+                commit=reintro_sha,
+                location=forged_loc,
+                match_hash=privacy_lint.make_salted_match_hash(
+                    "confirmed_secret",
+                    "history_and_refs",
+                    forged_loc,
+                    webhook,
+                    iterations=privacy_lint.PBKDF2_MIN_ITERATIONS,
+                ),
+            )
+            (repo / ".repo-hygiene" / "privacy-incidents.json").write_text(
+                json.dumps(
+                    {"schema": privacy_lint.INCIDENTS_SCHEMA, "entries": [open_incident, forged_entry]},
+                    indent=2,
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            git(repo, "add", ".repo-hygiene/privacy-incidents.json")
+            git(repo, "commit", "-m", "PR attempts to self-record incident in PR head")
+            forged_res = run_cli(
+                "--root",
+                str(repo),
+                "--config-dir",
+                str(trusted),
+                "--policy",
+                "public-source",
+                "--base-ref",
+                base_sha,
+            )
+            self.assertEqual(forged_res.returncode, privacy_lint.EXIT_FINDINGS)
+
+            git(repo, "checkout", "main")
+            git(repo, "branch", "-D", "reintroduce-pr")
+            no_proof = dict(open_incident, state="revoked")
+            no_proof_file = base / "no-proof.json"
+            no_proof_file.write_text(
+                json.dumps({"schema": privacy_lint.INCIDENTS_SCHEMA, "entries": [no_proof]}),
+                encoding="utf-8",
+            )
+            r_no_proof = run_cli(
+                "--root",
+                str(repo),
+                "--policy",
+                "public-source",
+                "--incidents-file",
+                str(no_proof_file),
+            )
+            self.assertEqual(r_no_proof.returncode, privacy_lint.EXIT_CONFIG_ERROR)
+
+            bad_probe = dict(
+                open_incident,
+                state="revoked",
+                revocation_proof={
+                    "issuer": "OpenBot",
+                    "issuer_state": "disabled",
+                    "probe_result": "401 signature refused",
+                    "verified_at": "2026-12-24T20:00:00Z",
+                    "verified_by": "Security Reviewer",
+                    "evidence_ref": "ledger/results/revocation-2026-12-24.md",
+                },
+            )
+            bad_probe_file = base / "bad-probe.json"
+            bad_probe_file.write_text(
+                json.dumps({"schema": privacy_lint.INCIDENTS_SCHEMA, "entries": [bad_probe]}),
+                encoding="utf-8",
+            )
+            r_bad_probe = run_cli(
+                "--root",
+                str(repo),
+                "--policy",
+                "public-source",
+                "--incidents-file",
+                str(bad_probe_file),
+            )
+            self.assertEqual(r_bad_probe.returncode, privacy_lint.EXIT_CONFIG_ERROR)
+
+            revoked = dict(
+                open_incident,
+                state="revoked",
+                revocation_proof={
+                    "issuer": "OpenBot",
+                    "issuer_state": "disabled and rotated",
+                    "probe_result": "HTTP 404 Not Found",
+                    "verified_at": "2026-12-24T20:00:00Z",
+                    "verified_by": "Security Reviewer",
+                    "evidence_ref": "ledger/results/revocation-2026-12-24.md",
+                },
+            )
+            revoked_file = base / "revoked.json"
+            revoked_file.write_text(
+                json.dumps({"schema": privacy_lint.INCIDENTS_SCHEMA, "entries": [revoked]}),
+                encoding="utf-8",
+            )
+            r_revoked = run_cli(
+                "--root",
+                str(repo),
+                "--policy",
+                "public-source",
+                "--incidents-file",
+                str(revoked_file),
+                "--json",
+            )
+            self.assertEqual(r_revoked.returncode, privacy_lint.EXIT_OK, msg=r_revoked.stderr)
+            rev_data = json.loads(r_revoked.stdout)
+            self.assertEqual(rev_data["known_incidents"][0]["incident_state"], "revoked")
+            self.assertEqual(rev_data["known_incidents"][0]["status"], "revoked_incident")
+
+    def test_ci_workflow_trust_boundary_and_no_green_without_scan(self) -> None:
+        wf_path = REPO_ROOT / ".github" / "workflows" / "privacy-lint.yml"
+        tests_wf_path = REPO_ROOT / ".github" / "workflows" / "privacy-lint-tests.yml"
+        wf = wf_path.read_text(encoding="utf-8")
+        tests_wf = tests_wf_path.read_text(encoding="utf-8")
+
+        self.assertIn("pull_request_target:", wf)
+        self.assertNotIn("\n  pull_request:", wf)
+        self.assertIn("contents: read", wf)
+        self.assertNotIn(": write", wf)
+        self.assertNotIn("secrets.", wf)
+        self.assertIn("persist-credentials: false", wf)
+        self.assertIn("submodules: false", wf)
+        self.assertIn("--config-dir \"$GITHUB_WORKSPACE/trusted\"", wf)
+        self.assertIn("--base-ref \"$BASE_SHA\"", wf)
+        self.assertIn("NOT SCANNED", wf)
+        self.assertIn("exit 3", wf)
+        self.assertNotIn("head/tools/", wf)
+        self.assertNotIn("unittest", wf)
+
+        self.assertIn("privacy-lint-unit-tests:", tests_wf)
+        self.assertNotIn("\n  privacy-lint:", tests_wf)
 
     def test_zero_leak_across_content_filename_commit_message_and_unreadable_file(self) -> None:
         m_content = "Q7X9CONTENTMARKER8421"
