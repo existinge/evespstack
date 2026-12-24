@@ -6,7 +6,7 @@ How a skill fires in OpenBot, and what Phase 1 wired. Every modified seat carrie
 
 Four things line up; a missing one leaves the skill installed and silent.
 
-1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`. Source: `Shared\_cursor-plugins\pstack\skills\<name>` for P-Stack leaf skills, `skills/` for fleet-authored. Copies stay identical.
+1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`. Source: the shared pstack mirror for P-Stack leaf skills, `skills/` for fleet-authored. Copies stay identical.
 2. **Pointer line** - one path line in the seat's `AGENTS.md`. The only reliable trigger.
 3. **Routine brief** - a routine's task text names the skill.
 4. **Load check** - the matching job must produce a row in `agent_usage_skill_loads`.

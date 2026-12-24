@@ -6,7 +6,7 @@ Built with AI agents. Eve Williams directs the build; the agents write the code.
 
 ## what pstack is, and what this is
 
-[P-Stack](https://github.com/poteto/pstack) is Lauren Tan's open (MIT) set of agent skills: a working style, playbooks and narrow principle skills. evespstack is **Eve's adaptation**, not a copy: our own skills and roster, plus a few P-Stack **leaf skills** wired into matching seats. Third-party skills are never copied in; they stay in their own repository and are pulled by path. P-Stack's `poteto-mode` is deliberately **not wired** (its autonomy and auto-merge rules conflict with the fleet override, see [docs/runtime-wiring.md](docs/runtime-wiring.md)).
+evespstack is **Eve's own skills and agent roster**, packaged in the pstack plugin layout. It is not pstack and not a fork of it. A few P-Stack leaf skills (Lauren Tan's open, MIT work) are wired into matching seats by path, and one pinned P-Stack tool is vendored, with its notice in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). `poteto-mode` is deliberately **not wired** (its autonomy and auto-merge rules conflict with the fleet override, see [docs/runtime-wiring.md](docs/runtime-wiring.md)).
 
 ## install
 

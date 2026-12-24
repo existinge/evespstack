@@ -13,7 +13,7 @@ description: >-
 
 ## What this is
 
-An investigative method over receipts the fleet already produces. It does not add capture infrastructure and it does not change the task under study. Source implementation: `Shared\projects\trace-coach` (main `4ba24f6`, 67 tests, span schema `trace-coach/span@3`). This skill is a pointer and a procedure, not a second implementation.
+An investigative method over receipts the fleet already produces. It does not add capture infrastructure and it does not change the task under study. Source implementation: the existing trace-coach project (its own repository; 67 tests; span schema `trace-coach/span@3`). This skill is a pointer and a procedure, not a second implementation.
 
 Research question: can the already-existing kernel receipts be captured and treated as a malleable evidence dataset from which recurring environmental execution patterns become predictable?
 

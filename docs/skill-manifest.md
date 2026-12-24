@@ -19,7 +19,7 @@ Written for Eve's fleet; source of truth is this repository.
 
 ## wired P-Stack leaf skills
 
-Lauren Tan's P-Stack, MIT, read-only vendor mirror at `Shared\_cursor-plugins\pstack\skills`. Pulled by path; never copied into another repository's tree. Phase-1 wiring only.
+Lauren Tan's P-Stack, MIT, read-only vendor mirror. Pulled by path; never copied into another repository's tree. Phase-1 wiring only.
 
 | skill | trigger | seat(s) | sha256 (12) |
 | --- | --- | --- | --- |
