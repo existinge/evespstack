@@ -138,10 +138,14 @@ class PrivacyLintTests(unittest.TestCase):
             safe_doc = "\n".join(
                 [
                     "Contact: user@example.com or bot@users.noreply.github.com",
+                    "Reserved test/example emails: gate@example.test, ladder@example.test, dev@sub.example.org, qa@unit.test, ci@team.example",
+                    "Decorator call text: fn@pytest.hookimpl(tryfirst=True)",
                     "SSH remote: git@github.com:example/repo.git",
                     "Env-var git URL: https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git",
                     "Template webhook: https://example.com/webhooks/00000000-0000-0000-0000-000000000000",
                     "Placeholder key: api_key = YOUR_API_KEY_PLACEHOLDER",
+                    "Config/env lookup: const apiKey = config.llm.apiKey || process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY;",
+                    "Nullish lookup: const authToken = settings.auth.authToken ?? process.env.V2_AUTH_TOKEN;",
                     "Loopback: 127.0.0.1 and 0.0.0.0",
                     "Doc path: /home/runner/work/project or C:\\Users\\example\\repo",
                     "Commit SHA: e4f10b4c1234567890abcdef1234567890abcdef",
@@ -443,6 +447,21 @@ class PrivacyLintTests(unittest.TestCase):
             data = json.loads(shallow_report.read_text(encoding="utf-8"))
             self.assertEqual(data["coverage"]["history_and_refs"]["status"], "NOT SCANNED")
 
+            (shallow_repo / "finding.txt").write_text("contact=pat.reviewer@acmecorp.io\n", encoding="utf-8")
+            shallow_with_finding_report = base / "shallow-with-finding.json"
+            res_both = run_cli(
+                "--root",
+                str(shallow_repo),
+                "--policy",
+                "public-source",
+                "--report",
+                str(shallow_with_finding_report),
+            )
+            self.assertEqual(res_both.returncode, privacy_lint.EXIT_INCOMPLETE_SCAN)
+            both_data = json.loads(shallow_with_finding_report.read_text(encoding="utf-8"))
+            self.assertEqual(both_data["verdict"], "INCOMPLETE")
+            self.assertTrue(any(f["rule_id"] == "personal_email" for f in both_data["findings"]))
+
             plain_dir = base / "plain_export"
             plain_dir.mkdir()
             (plain_dir / "note.txt").write_text("clean export text\n", encoding="utf-8")
@@ -495,6 +514,86 @@ class PrivacyLintTests(unittest.TestCase):
                 "public-source",
             )
             self.assertEqual(res.returncode, privacy_lint.EXIT_FINDINGS)
+
+    def test_config_env_lookup_allows_clean_and_blocks_fallback_literal(self) -> None:
+        synthetic_fallback = "".join(["K9mN2pL5xR8v", "K3wZ7yB4cF1hJ6tD0sA2"])
+        synthetic_provider = "".join(["sk-proj-", "SyntheticFallback9988776655443322"])
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            clean_repo = init_clean_repo(base, "clean_lookup")
+            (clean_repo / "llm.ts").write_text(
+                "const apiKey = config.llm.apiKey || process.env.OPENROUTER_API_KEY || process.env.OPENAI_API_KEY;\n"
+                "const signingKey = ctx.config.signingKey ?? process.env.S3_SIGNING_KEY;\n",
+                encoding="utf-8",
+            )
+            git(clean_repo, "add", ".")
+            git(clean_repo, "commit", "-m", "add env and config property lookups")
+
+            clean_res = run_cli("--root", str(clean_repo), "--policy", "sanitized-evidence-export", "--json")
+            self.assertEqual(clean_res.returncode, privacy_lint.EXIT_OK, msg=clean_res.stderr)
+            self.assertEqual(json.loads(clean_res.stdout)["findings"], [])
+
+            bad_repo = init_clean_repo(base, "bad_lookup")
+            (bad_repo / "fallback.ts").write_text(
+                f'const apiKey = process.env.OPENROUTER_API_KEY || "{synthetic_fallback}";\n'
+                f'const backupKey = config.llm.apiKey ?? process.env.OPENAI_API_KEY ?? "{synthetic_provider}";\n',
+                encoding="utf-8",
+            )
+            git(bad_repo, "add", ".")
+            git(bad_repo, "commit", "-m", "add fallback literal secret after env lookup")
+
+            report_p = base / "bad-lookup.json"
+            bad_res = run_cli(
+                "--root",
+                str(bad_repo),
+                "--policy",
+                "sanitized-evidence-export",
+                "--report",
+                str(report_p),
+            )
+            self.assertEqual(bad_res.returncode, privacy_lint.EXIT_FINDINGS)
+            report_text = report_p.read_text(encoding="utf-8")
+            self.assertNotIn(synthetic_fallback, report_text)
+            self.assertNotIn(synthetic_provider, report_text)
+            report = json.loads(report_text)
+            rules = {f["rule_id"] for f in report["findings"] if f["scope"] == "current_tree"}
+            self.assertIn("secret_assignment", rules)
+            self.assertIn("provider_api_key", rules)
+
+    def test_reserved_example_domains_safe_and_real_domains_blocked(self) -> None:
+        real_looking = "".join(["pat.reviewer", "@", "testcompany.io"])
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            safe_repo = init_clean_repo(base, "safe_domains")
+            (safe_repo / "fixtures.py").write_text(
+                'EMAILS = ["gate@example.test", "ladder@example.test", "qa@sub.example.com", "ci@unit.test"]\n',
+                encoding="utf-8",
+            )
+            git(safe_repo, "add", ".")
+            git(safe_repo, "commit", "-m", "add reserved RFC 2606 example domains")
+
+            safe_res = run_cli("--root", str(safe_repo), "--policy", "public-source", "--json")
+            self.assertEqual(safe_res.returncode, privacy_lint.EXIT_OK, msg=safe_res.stderr)
+            self.assertEqual(json.loads(safe_res.stdout)["findings"], [])
+
+            bad_repo = init_clean_repo(base, "bad_domains")
+            (bad_repo / "contact.txt").write_text(f"owner={real_looking}\n", encoding="utf-8")
+            git(bad_repo, "add", ".")
+            git(bad_repo, "commit", "-m", "add non-reserved email")
+
+            report_p = base / "bad-domain.json"
+            bad_res = run_cli(
+                "--root",
+                str(bad_repo),
+                "--policy",
+                "public-source",
+                "--report",
+                str(report_p),
+            )
+            self.assertEqual(bad_res.returncode, privacy_lint.EXIT_FINDINGS)
+            self.assertNotIn(real_looking, report_p.read_text(encoding="utf-8"))
+            report = json.loads(report_p.read_text(encoding="utf-8"))
+            self.assertTrue(any(f["rule_id"] == "personal_email" for f in report["findings"]))
 
     def test_zero_leak_across_content_filename_commit_message_and_unreadable_file(self) -> None:
         m_content = "Q7X9CONTENTMARKER8421"

@@ -119,6 +119,7 @@ SAFE_EMAIL_DOMAINS = frozenset(
         "example.org",
         "example.net",
         "example.invalid",
+        "example.test",
         "localhost",
         "localhost.localdomain",
         "users.noreply.github.com",
@@ -330,7 +331,19 @@ RULES: tuple[DetectionRule, ...] = (
             r"(?i)\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|"
             r"client[_-]?secret|signing[_-]?key|webhook[_-]?secret|private[_-]?key|"
             r"secret[_-]?key|db[_-]?password|database[_-]?password)\b"
-            r"\s*[:=]\s*['\"]?([A-Za-z0-9+/=._-]{16,})['\"]?"
+            r"\s*[:=]\s*(['\"]?)([A-Za-z0-9+/=._-]{16,})['\"]?"
+        ),
+        group=2,
+    ),
+    DetectionRule(
+        rule_id="secret_assignment",
+        category="confirmed_secret",
+        severity="critical",
+        pattern=re.compile(
+            r"(?i)\b(?:api[_-]?key|api[_-]?secret|access[_-]?token|auth[_-]?token|"
+            r"client[_-]?secret|signing[_-]?key|webhook[_-]?secret|private[_-]?key|"
+            r"secret[_-]?key|db[_-]?password|database[_-]?password)\b"
+            r"\s*[:=][^\n;,]{0,240}?(?:\|\||\?\?|\bor\b)\s*['\"]([A-Za-z0-9+/=._-]{16,})['\"]"
         ),
         group=1,
     ),
@@ -488,6 +501,27 @@ def extract_host(url: str) -> str:
     return host_port.split(":", 1)[0].lower()
 
 
+def is_code_property_reference(val: str) -> bool:
+    if "." not in val or val.startswith("eyJ"):
+        return False
+    if any(ch in "+/=-" for ch in val):
+        return False
+    parts = val.split(".")
+    if len(parts) < 2 or any(not p or len(p) > 32 for p in parts):
+        return False
+    for part in parts:
+        if re.fullmatch(r"[a-z_][a-z_]*", part):
+            continue
+        if re.fullmatch(r"[A-Z_][A-Z_]*", part):
+            continue
+        if re.fullmatch(r"[A-Z][A-Z0-9]*_[A-Z0-9_]+", part):
+            continue
+        if re.fullmatch(r"[a-z]+(?:[A-Z][a-z]+){1,3}|[A-Z][a-z]+(?:[A-Z][a-z]+){0,3}", part):
+            continue
+        return False
+    return True
+
+
 def filter_match(rule: DetectionRule, match: re.Match[str], val: str) -> bool:
     if rule.rule_id in ("webhook_openbot", "webhook_cursor", "webhook_slack", "webhook_discord"):
         return not is_placeholder_value(val)
@@ -507,13 +541,19 @@ def filter_match(rule: DetectionRule, match: re.Match[str], val: str) -> bool:
         if host in SAFE_WEBHOOK_HOSTS:
             return False
         return True
-    if rule.rule_id in ("bearer_token", "secret_assignment"):
+    if rule.rule_id == "bearer_token":
+        return looks_like_high_entropy_secret(val)
+    if rule.rule_id == "secret_assignment":
+        if rule.group == 2 and match.group(1) == "" and is_code_property_reference(val):
+            return False
         return looks_like_high_entropy_secret(val)
     if rule.rule_id == "personal_email":
         low = val.lower()
         if low in SAFE_EMAIL_EXACT:
             return False
         if low.startswith("git@") and match.string[match.end() : match.end() + 1] == ":":
+            return False
+        if match.string[match.end() : match.end() + 1] == "(":
             return False
         before = match.string[: match.start()]
         if before.endswith("$"):
@@ -524,7 +564,18 @@ def filter_match(rule: DetectionRule, match: re.Match[str], val: str) -> bool:
         domain = low.rsplit("@", 1)[1]
         if domain in SAFE_EMAIL_DOMAINS:
             return False
-        if domain.endswith((".example", ".invalid", ".localhost", ".local")):
+        if domain.endswith(
+            (
+                ".example",
+                ".example.com",
+                ".example.org",
+                ".example.net",
+                ".invalid",
+                ".localhost",
+                ".local",
+                ".test",
+            )
+        ):
             return False
         return True
     if rule.rule_id == "agent_id":
@@ -1334,10 +1385,10 @@ def determine_outcome(
     ]
     fail_on_review = bool(policy.get("fail_on_unreviewed_review_list", True))
 
-    if blocking_findings or (fail_on_review and unreviewed_reviews):
-        return EXIT_FINDINGS, "FAIL"
     if incomplete:
         return EXIT_INCOMPLETE_SCAN, "INCOMPLETE"
+    if blocking_findings or (fail_on_review and unreviewed_reviews):
+        return EXIT_FINDINGS, "FAIL"
     return EXIT_OK, "PASS"
 
 
