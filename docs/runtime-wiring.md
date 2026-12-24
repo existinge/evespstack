@@ -6,45 +6,40 @@ How a skill fires in OpenBot, and what Phase 1 wired. Every modified seat carrie
 
 Four things line up; a missing one leaves the skill installed and silent.
 
-1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`. Source: the shared pstack mirror for P-Stack leaf skills, `skills/` for fleet-authored. Copies stay identical.
+1. **Install** - body at `<seat>/.agents/skills/<name>/SKILL.md`, from the shared pstack mirror or `skills/`.
 2. **Pointer line** - one path line in the seat's `AGENTS.md`. The only reliable trigger.
 3. **Routine brief** - a routine's task text names the skill.
 4. **Load check** - the matching job must produce a row in `agent_usage_skill_loads`.
 
-Pointer not payload; the static prompt prefix stays byte-identical; the body is read on demand.
+Pointer not payload; the body is read on demand.
 
 ```mermaid
 flowchart LR
-  A[AGENTS.md pointer] --> B[matching job]
-  B --> C[reads .agents/skills/name/SKILL.md]
-  C --> D[agent_usage_skill_loads row]
-  D --> E{loaded?}
-  E -- yes --> F[wired]
-  E -- no --> G[fix routing, rerun]
+  A[pointer] --> B[matching job] --> C[reads SKILL.md] --> D[agent_usage_skill_loads row]
 ```
 
 ## fleet override (in force)
 
-OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank every third-party skill. Sends, posts, deploys, spending, deletions and every merge wait for Eve. P-Stack's `poteto-mode` is **not wired**; read-only reference.
+OpenBot developer rules, Fleet Standards v3 and `eve-workforce-kernel` outrank every third-party skill. Sends, posts, deploys, spending, deletions and merges wait for Eve. `poteto-mode` is **not wired**; read-only reference.
 
 ## Phase 1 seats and pointer lines (2026-12-24)
 
 | seat | Phase-1 skills (approved) | pointer line in AGENTS.md |
 | --- | --- | --- |
-| Forge | blast-radius (carried) | Before you start a non-trivial change, read .agents/skills/blast-radius/SKILL.md. |
-| Change Reviewer | blast-radius (carried) | Before you approve a diff, read .agents/skills/blast-radius/SKILL.md. |
-| Bug Fixer | interrogate, correct | Before you fix a reported failure, read .agents/skills/interrogate/SKILL.md and .agents/skills/correct/SKILL.md. |
-| Security Reviewer | correct | Before you review for security, read .agents/skills/correct/SKILL.md. |
-| QA Tester | blast-radius, interrogate | Before you pass or fail a release, read .agents/skills/blast-radius/SKILL.md and .agents/skills/interrogate/SKILL.md. |
-| PR Shepherd | create-verification-skill (carried); maintain-verification-skill (conditional) | If a repo has no scripted proof, read .agents/skills/create-verification-skill/SKILL.md. |
-| Lint Desk | no-prose | Before you write a finding, read .agents/skills/no-prose/SKILL.md. |
-| Repair Desk | correct, principle-fix-root-causes | Before you propose a fix, read .agents/skills/correct/SKILL.md and .agents/skills/principle-fix-root-causes/SKILL.md. |
+| Forge | blast-radius (carried) | - **blast-radius** - when a change may break beyond the diff: read `.agents/skills/blast-radius/SKILL.md` |
+| Change Reviewer | blast-radius (carried) | - **blast-radius** - when a change may break beyond the diff: read `.agents/skills/blast-radius/SKILL.md` |
+| Bug Fixer | interrogate, correct | - **interrogate** - before an adversarial or multi-model review: read `.agents/skills/interrogate/SKILL.md`<br>- **correct** - when a mistake repeats in the repo: read `.agents/skills/correct/SKILL.md` |
+| Security Reviewer | correct | - **correct** - when a mistake repeats in the repo: read `.agents/skills/correct/SKILL.md` |
+| QA Tester | blast-radius, interrogate | - **blast-radius** - when a change may break beyond the diff: read `.agents/skills/blast-radius/SKILL.md`<br>- **interrogate** - before an adversarial or multi-model review: read `.agents/skills/interrogate/SKILL.md` |
+| PR Shepherd | create-verification-skill (carried); maintain-verification-skill (conditional) | - **create-verification-skill** - when a repo has no scripted proof of behaviour: read `.agents/skills/create-verification-skill/SKILL.md`<br>- **maintain-verification-skill** - on a periodic pass over the verification skill (conditional): read `.agents/skills/maintain-verification-skill/SKILL.md` |
+| Lint Desk | no-prose | - **no-prose** - when agent-facing prose should be structure: read `.agents/skills/no-prose/SKILL.md` |
+| Repair Desk | correct, principle-fix-root-causes | - **correct** - when a mistake repeats in the repo: read `.agents/skills/correct/SKILL.md`<br>- **principle-fix-root-causes** - when debugging, to trace to the first wrong state: read `.agents/skills/principle-fix-root-causes/SKILL.md` |
 
-Wiring by Dr Eggbot; receipts by Bot Improver. New installs: Bug Fixer (interrogate, correct), Security Reviewer (correct), QA Tester (blast-radius, interrogate), Lint Desk (no-prose), Repair Desk (correct, principle-fix-root-causes). Forge, Change Reviewer and PR Shepherd already carried their skill; other seat pointers are unchanged.
+Wiring by Dr Eggbot; receipts by Bot Improver.
 
 ## evidence / results
 
-One synthetic job ran on each seat (no repo change, no external action); all eight produced a real load row. UTC 2026-12-24.
+One synthetic job per seat (no repo change, no external action); all eight produced a real load row. UTC 2026-12-24.
 
 | skill | source | sha256 | seat (receipt, UTC) |
 | --- | --- | --- | --- |
@@ -55,12 +50,8 @@ One synthetic job ran on each seat (no repo change, no external action); all eig
 | principle-fix-root-causes | pstack | aa0ef56463f8 | Repair Desk 18:40:44 |
 | create-verification-skill | pstack | 106cd3c3edb1 | PR Shepherd 18:40:38 |
 
-8 of 8 modified seats loaded a wired skill. `maintain-verification-skill` and the formal family stayed conditional, out of scope.
+8 of 8 modified seats loaded a wired skill. `maintain-verification-skill` is conditional on PR Shepherd and has no receipt. The formal-verification family is out of scope.
 
 ## synthetic demo (reproducible)
 
-1. Send the seat one representative matching job.
-2. Query the receipt: `select skill,occurred_at from agent_usage_skill_loads where agent_id='<id>' order by occurred_at desc`.
-3. Pass = a new row for the wired skill after the job; fail = no row, then fix the pointer and rerun.
-
-The metric is a load after a matching job, not a performance claim.
+Send the seat one matching job, then query `agent_usage_skill_loads` for a new row for the wired skill. Fail = no row, then fix the pointer and rerun. The metric is a load after a matching job, not a performance claim.

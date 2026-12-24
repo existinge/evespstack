@@ -34,7 +34,7 @@ Research question: can the already-existing kernel receipts be captured and trea
 
 ## Performance definition (under investigation, not established)
 
-Correctness; successful tool calls; avoidable retries; task completion; latency; inference cost; false-positive coaching.
+Correctness; successful tool calls; avoidable retries; task completion; latency; inference cost; false-positive coaching. Thin evidence: 68 paired calls across 4 of 276 sessions (2026-12-24) - a supply limit, not a measured result.
 
 ## Limits and guardrails
 

@@ -23,17 +23,18 @@ Lauren Tan's P-Stack, MIT, read-only vendor mirror. Pulled by path; never copied
 
 | skill | trigger | seat(s) | sha256 (12) |
 | --- | --- | --- | --- |
-| blast-radius | a change may break beyond the diff | Forge, Change Reviewer, QA Tester | 995aa236b0c8 |
-| interrogate | adversarial or multi-model review | Bug Fixer, QA Tester | ee7af3c8d69a |
-| correct | a mistake repeats in the repo | Bug Fixer, Security Reviewer, Repair Desk | 751860d7e5d0 |
-| no-prose | agent-facing prose that should be structure | Lint Desk | 2796d3c517f4 |
-| principle-fix-root-causes | debugging: trace to the first wrong state | Repair Desk | aa0ef56463f8 |
-| create-verification-skill | a repo has no scripted proof of behaviour | PR Shepherd (conditional) | 106cd3c3edb1 |
+| blast-radius | when a change may break beyond the diff | Forge, Change Reviewer, QA Tester | 995aa236b0c8 |
+| interrogate | before an adversarial or multi-model review | Bug Fixer, QA Tester | ee7af3c8d69a |
+| correct | when a mistake repeats in the repo | Bug Fixer, Security Reviewer, Repair Desk | 751860d7e5d0 |
+| no-prose | when agent-facing prose should be structure | Lint Desk | 2796d3c517f4 |
+| principle-fix-root-causes | when debugging, to trace to the first wrong state | Repair Desk | aa0ef56463f8 |
+| create-verification-skill | when a repo has no scripted proof of behaviour | PR Shepherd (conditional) | 106cd3c3edb1 |
+| maintain-verification-skill | on a periodic pass over the verification skill | PR Shepherd (conditional) | 38553f39e53f |
 
 ## deliberately not wired
 
 - **`poteto-mode`** - autonomy and auto-merge rules conflict with the fleet override (Sr. E ruling 2026-12-24). Read-only reference only.
-- **`maintain-verification-skill`** and the formal-verification family - wired only where a repo already has such a proof; none does today.
+- The **formal-verification family** - wired only where a repo already has such a proof; none does today. `maintain-verification-skill` is wired conditionally on PR Shepherd.
 
 ## attribution
 
