@@ -26,10 +26,13 @@
   Reuses the pstack statechart skill (vendored); it does not re-implement TLC or
   Lean. Local only, no deploy.
 
-  Environment (all optional; the checked-in defaults are used otherwise):
-    LEAN_SYSROOT   Lean 4.34.1 install root  (default: ./.toolchain/lean-4.34.1-windows)
-    OPENBOT_MISE   path to the mise binary   (default: the pilot toolchain)
-    MISE_DATA_DIR  mise data dir with TLC + Java already installed
+  Environment (all optional; unset values fall back to the pilot toolchain
+  stored beside the OpenBot shared tree, so a checkout there needs no
+  machine-specific path):
+    LEAN_SYSROOT        Lean 4.34.1 install root (default: ./.toolchain/lean-4.34.1-windows)
+    OPENBOT_MISE        path to the mise binary (default: the pilot toolchain's mise)
+    MISE_DATA_DIR       mise data dir with TLC + Java (default: the pilot mise-data)
+    OPENBOT_MISE_DATA   alternative to MISE_DATA_DIR
 #>
 param(
   [string]$HonestSpec = 'gate.tla',
@@ -100,12 +103,29 @@ if ($lean) {
   $env:PATH = (Join-Path $lean 'bin') + $sep + $env:PATH
 }
 
+$shared = $env:OPENBOT_SHARED
+if (-not $shared) {
+  $probe = $here
+  while ($probe) {
+    $parent = Split-Path -Parent $probe
+    if (-not $parent -or $parent -eq $probe) { break }
+    if ((Test-Path (Join-Path $parent 'ledger')) -and (Test-Path (Join-Path $parent 'projects'))) { $shared = $parent; break }
+    $probe = $parent
+  }
+}
+$pilotMise = $null; $pilotData = $null
+if ($shared) {
+  $pilotMise = Join-Path $shared 'ledger\results\formal-verification-pilot\toolchain\mise\mise\bin\mise.exe'
+  $pilotData = Join-Path $shared 'ledger\results\formal-verification-pilot\mise-data'
+}
+
 if (-not (Get-Command mise -ErrorAction SilentlyContinue)) {
-  $miseCands = @($env:OPENBOT_MISE)
+  $miseCands = @($env:OPENBOT_MISE, $pilotMise)
   foreach ($c in $miseCands) { if ($c -and (Test-Path $c)) { $env:PATH = (Split-Path -Parent $c) + $sep + $env:PATH; break } }
 }
-if (-not $env:MISE_DATA_DIR -and $env:OPENBOT_MISE_DATA) {
-  if (Test-Path $env:OPENBOT_MISE_DATA) { $env:MISE_DATA_DIR = $env:OPENBOT_MISE_DATA }
+if (-not $env:MISE_DATA_DIR) {
+  if ($env:OPENBOT_MISE_DATA -and (Test-Path $env:OPENBOT_MISE_DATA)) { $env:MISE_DATA_DIR = $env:OPENBOT_MISE_DATA }
+  elseif ($pilotData -and (Test-Path $pilotData)) { $env:MISE_DATA_DIR = $pilotData }
 }
 if (-not $env:MISE_CACHE_DIR -and $env:MISE_DATA_DIR) { $env:MISE_CACHE_DIR = Join-Path $env:MISE_DATA_DIR 'cache' }
 $env:MISE_YES = '1'
