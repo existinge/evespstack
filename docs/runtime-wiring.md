@@ -1,6 +1,6 @@
 # runtime wiring
 
-How a skill fires in OpenBot, and what Phase 1 wired. Every modified seat carries a load receipt.
+How a skill fires in OpenBot, and what Phase 1 wired.
 
 ## what makes a skill fire
 
@@ -39,18 +39,18 @@ Wiring by Dr Eggbot; receipts by Bot Improver.
 
 ## evidence / results
 
-One synthetic job per seat (no repo change, no external action); all eight produced a real load row. UTC 2026-12-24.
+The table lists the wired skills, their source and hash, and the seats whose pointer lines target them. Load evidence for the exact commit is in the pull request; earlier local runs predate the frozen pointer files and are not proof of this setup.
 
-| skill | source | sha256 | seat (receipt, UTC) |
+| skill | source | sha256 | seat |
 | --- | --- | --- | --- |
-| blast-radius | pstack | 995aa236b0c8 | Forge 18:40:43; Change Reviewer 18:40:39; QA Tester 18:40:40 |
-| interrogate | pstack | ee7af3c8d69a | Bug Fixer 18:40:39; QA Tester 18:40:40 |
-| correct | pstack | 751860d7e5d0 | Bug Fixer 18:40:39; Security Reviewer 18:42:20; Repair Desk 18:40:44 |
-| no-prose | pstack | 2796d3c517f4 | Lint Desk 18:40:40 |
-| principle-fix-root-causes | pstack | aa0ef56463f8 | Repair Desk 18:40:44 |
-| create-verification-skill | pstack | 106cd3c3edb1 | PR Shepherd 18:40:38 |
+| blast-radius | pstack | 995aa236b0c8 | Forge; Change Reviewer; QA Tester |
+| interrogate | pstack | ee7af3c8d69a | Bug Fixer; QA Tester |
+| correct | pstack | 751860d7e5d0 | Bug Fixer; Security Reviewer; Repair Desk |
+| no-prose | pstack | 2796d3c517f4 | Lint Desk |
+| principle-fix-root-causes | pstack | aa0ef56463f8 | Repair Desk |
+| create-verification-skill | pstack | 106cd3c3edb1 | PR Shepherd |
 
-8 of 8 modified seats loaded a wired skill. `maintain-verification-skill` is conditional on PR Shepherd and has no receipt. The formal-verification family is out of scope.
+`maintain-verification-skill` is conditional on PR Shepherd. The formal-verification family is out of scope.
 
 ## synthetic demo (reproducible)
 
