@@ -1,0 +1,19 @@
+{
+  "schema": "verification-gate/receipt@2",
+  "repo": "https://github.com/existinge/evespstack",
+  "commit": "719ca3bcf1bdcb0ce7c1660855ed17b6e06b5adf",
+  "verifier": "Bot Improver <agent-07f0875a-6252-4ea3-aeff-0783168c2eec>",
+  "method": "verification-gate unit tests + repo-hygiene PASS (markdownlint, budgets, boundaries, lint)",
+  "timestamp": "2026-12-24T18:48:14Z",
+  "verdict": "PASS",
+  "artifacts_sha256": "7ce38ee5e172c7f590edba46c527cb63970f82bbcb3f5ff6ecf18ffb9bc82c7b",
+  "proof": [
+    {
+      "kind": "file",
+      "file": "THIRD_PARTY_NOTICES.md",
+      "line": 7,
+      "sha256": "fab76e1c802598ed48dd80fcef824ef3b7c1c9ec2b4a41cf3dd794a36e9f0c8e"
+    }
+  ],
+  "notes": ""
+}
