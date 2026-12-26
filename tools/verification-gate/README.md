@@ -281,3 +281,8 @@ approval, and the receipt's verifier must be the eligible approver.
 `test_ladder` proves a mapped check runs on parent and head, a head-only pass is
 caught, stdout drift is caught, an absent mapped path blocks, and the manifest
 is required.
+
+## Machine receipt bridge (staged pilot)
+
+See [the bridge and activation plan](machine-receipt.md) for the scoped
+formal-evidence receipt, protected signer requirements, and rollout tests.
