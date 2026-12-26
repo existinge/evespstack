@@ -1,0 +1,309 @@
+name: release-gate-reusable
+
+on:
+  workflow_call:
+    inputs:
+      base_sha:
+        required: true
+        type: string
+      head_sha:
+        required: true
+        type: string
+      pr_number:
+        required: true
+        type: number
+      pr_author:
+        required: true
+        type: string
+      is_public:
+        required: true
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      required_checks: ${{ steps.plan.outputs.required_checks }}
+      protected: ${{ steps.plan.outputs.protected }}
+    steps:
+      - name: Check out the head (full history, so the base is present)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: head
+      - name: Check out the TRUSTED base revision (the policy and this code live here)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: trusted
+      - name: Install pytest (pinned)
+        run: python3 -m pip install --user 'pytest==8.3.4'
+      - id: plan
+        working-directory: trusted/tools/release-gate
+        run: |
+          set -euo pipefail
+          python3 -m gate.gate plan --repo "$GITHUB_WORKSPACE/head" \
+            --base "${{ inputs.base_sha }}" --head "${{ inputs.head_sha }}" \
+            --out "$RUNNER_TEMP/plan.json"
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          p = json.load(open(os.environ["RUNNER_TEMP"] + "/plan.json"))
+          print("required_checks=" + json.dumps(p["required_checks"]))
+          print("protected=" + json.dumps(p["protected_paths"]))
+          PY
+
+  test:
+    needs: plan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the head (the code under test)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: head
+      - name: Check out the TRUSTED base (its test harness and pytest settings win)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: trusted
+      - name: Install pytest and PyYAML (pinned)
+        run: python3 -m pip install --user 'pytest==8.3.4' 'pyyaml==6.0.2'
+      - name: Run exactly the mapped checks; the base harness is restored first
+        working-directory: trusted/tools/release-gate
+        run: |
+          set -euo pipefail
+          python3 -m gate.gate test --repo "$GITHUB_WORKSPACE/head" \
+            --base "${{ inputs.base_sha }}" --head "${{ inputs.head_sha }}" \
+            --out "$RUNNER_TEMP/checks.json"
+      - name: Upload what ran
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gate-checks
+          path: ${{ runner.temp }}/checks.json
+          if-no-files-found: error
+
+  sign:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      signing: ${{ steps.signmode.outputs.signing }}
+      signed: ${{ steps.signmode.outputs.signed }}
+    steps:
+      - name: Check out the TRUSTED base revision only (the head is never checked out here)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: trusted
+      - name: Fetch the head object to bind its tree (no working tree of untrusted code)
+        working-directory: trusted
+        run: git fetch --no-tags origin "${{ inputs.head_sha }}"
+      - name: Read the trusted policy's signing mode
+        id: signmode
+        working-directory: trusted/tools/release-gate
+        run: |
+          set -euo pipefail
+          S=$(python3 -c "import json;print(json.load(open('config/release-gate.json')).get('signing','required'))")
+          if [ "$S" = "required" ]; then echo "signing=required" >> "$GITHUB_OUTPUT"; echo "signed=signed" >> "$GITHUB_OUTPUT"; else echo "signing=optional" >> "$GITHUB_OUTPUT"; echo "signed=unavailable" >> "$GITHUB_OUTPUT"; fi
+      - name: Install pytest (pinned)
+        run: python3 -m pip install --user 'pytest==8.3.4'
+      - name: Download the checks the test job recorded
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gate-checks
+          path: checks
+      - name: Build the statement (signed state set BEFORE signing)
+        working-directory: trusted/tools/release-gate
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ inputs.head_sha }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          SIGNED_STATE: ${{ steps.signmode.outputs.signed }}
+        run: |
+          set -euo pipefail
+          python3 build_statement.py \
+            --repo "$GITHUB_WORKSPACE/trusted" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
+            --checks "$GITHUB_WORKSPACE/checks/checks.json" --signed "$SIGNED_STATE" \
+            --out "$RUNNER_TEMP/statement.json"
+      - name: Sign the statement (only when trusted policy requires it; keyless Sigstore)
+        if: steps.signmode.outputs.signing == 'required'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/statement.json
+          predicate-type: https://openbot.dev/verification-evidence/v2
+          predicate-path: ${{ runner.temp }}/statement.json
+      - name: Upload the statement (never edited after this point)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gate-statement
+          path: ${{ runner.temp }}/statement.json
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, sign]
+    runs-on: ubuntu-latest
+    environment: release-gate
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: read
+    steps:
+      - name: Check out the head (full history for the FAIL walk)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.head_sha }}
+          fetch-depth: 0
+          path: head
+      - name: Check out the TRUSTED base revision (the code that decides)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.base_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+          path: trusted
+      - name: Install pytest (pinned)
+        run: python3 -m pip install --user 'pytest==8.3.4'
+      - name: Read the trusted config (repo and pinned signer)
+        id: cfg
+        working-directory: trusted/tools/release-gate
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          c = json.load(open("config/release-gate.json"))
+          print("repo=" + c["repo"])
+          print("signer_sha=" + (c.get("signer_sha") or ""))
+          PY
+      - name: Fetch the full receipts ref (FAIL is permanent; a missing ref must refuse, not pass)
+        working-directory: head
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin "+refs/heads/verification-receipts:refs/heads/verification-receipts" || true
+      - name: Mint a release App token from the App private key (checks write; read only elsewhere)
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-checks: write
+          permission-pull-requests: read
+      - name: Download the statement
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: gate-statement
+          path: statement
+      - name: 'Re-read the live PR head (rule 7: a moved head has no check)'
+        id: live
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          LIVE=$(gh api "/repos/${{ steps.cfg.outputs.repo }}/pulls/${{ inputs.pr_number }}" --jq '.head.sha')
+          test "$LIVE" = "${{ inputs.head_sha }}"
+          echo "head=$LIVE" >> "$GITHUB_OUTPUT"
+      - name: Read every review, every commit author, and the certificate (live)
+        working-directory: head
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "/repos/${{ steps.cfg.outputs.repo }}/pulls/${{ inputs.pr_number }}/reviews" \
+            > "$RUNNER_TEMP/reviews.json"
+          gh api --paginate "/repos/${{ steps.cfg.outputs.repo }}/pulls/${{ inputs.pr_number }}/commits" \
+            --jq '.[] | (.author.login // "?")' > "$RUNNER_TEMP/authors.txt"
+          EXTRA=()
+          if [ -n "${{ steps.cfg.outputs.signer_sha }}" ]; then EXTRA=(--signer-digest "${{ steps.cfg.outputs.signer_sha }}"); fi
+          if [ "${{ needs.sign.outputs.signing }}" = "required" ]; then
+            gh attestation verify "$RUNNER_TEMP/statement/statement.json" --repo "${{ steps.cfg.outputs.repo }}" \
+              --predicate-type https://openbot.dev/verification-evidence/v2 --format json "${EXTRA[@]}" \
+              > "$RUNNER_TEMP/cert.json"
+          else
+            echo '[]' > "$RUNNER_TEMP/cert.json"
+          fi
+      - name: Re-verify everything against the live head, then write the verdict and a derived receipt
+        working-directory: trusted/tools/release-gate
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          HEAD_SHA: ${{ steps.live.outputs.head }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          PR_AUTHOR: ${{ inputs.pr_author }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          AUTHORS=$(paste -sd, "$RUNNER_TEMP/authors.txt")
+          python3 publish.py --repo "$GITHUB_WORKSPACE/head" --base "$BASE_SHA" --head "$HEAD_SHA" \
+            --pr "$PR_NUMBER" --pr-author "$PR_AUTHOR" --statement "$RUNNER_TEMP/statement/statement.json" \
+            --cert "$RUNNER_TEMP/cert.json" --reviews "$RUNNER_TEMP/reviews.json" \
+            --commit-authors "$AUTHORS" --run-id "$RUN_ID" --run-attempt "$RUN_ATTEMPT" \
+            --receipt-out "$RUNNER_TEMP/receipts" --verdict-out "$RUNNER_TEMP/verdict.json" || true
+      - name: Write the derived receipt to the receipts branch FIRST (retry on a race; a FAIL wins)
+        id: receipts
+        working-directory: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.live.outputs.head }}
+        run: |
+          set -euo pipefail
+          if [ -z "$(ls -A "$RUNNER_TEMP/receipts" 2>/dev/null)" ]; then echo "no receipt to write"; exit 0; fi
+          python3 "$GITHUB_WORKSPACE/trusted/tools/release-gate/receipts_push.py" \
+            --remote "https://x-access-token:$GH_TOKEN@github.com/${{ steps.cfg.outputs.repo }}.git" \
+            --ref "refs/heads/verification-receipts" \
+            --receipts "$RUNNER_TEMP/receipts" --attempts 10
+      - name: Post the release-verdict check through the App (fail-closed; re-read receipts after PASS)
+        if: ${{ !cancelled() && steps.live.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          RECEIPTS_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ steps.live.outputs.head }}
+          RECEIPTS_OUTCOME: ${{ steps.receipts.outcome }}
+        run: |
+          set -euo pipefail
+          VERDICT=$(python3 -c "import json,os;print(json.load(open(os.environ['RUNNER_TEMP']+'/verdict.json'))['verdict'])" 2>/dev/null || echo FAIL)
+          if [ "${RECEIPTS_OUTCOME:-}" != "success" ]; then VERDICT=FAIL; fi
+          CONCLUSION=success
+          if [ "$VERDICT" != "PASS" ]; then CONCLUSION=failure; fi
+          gh api -X POST "/repos/${{ steps.cfg.outputs.repo }}/check-runs" \
+            -f name=release-verdict -f head_sha="$HEAD_SHA" -f status=completed \
+            -f conclusion="$CONCLUSION" \
+            -f "output[title]=release-verdict: $VERDICT" \
+            -f "output[summary]=the mapped checks on $HEAD_SHA"
+          if [ "$CONCLUSION" = "success" ]; then
+            if ! python3 "$GITHUB_WORKSPACE/trusted/tools/release-gate/receipts_push.py" \
+              --verify-no-fail \
+              --remote "https://x-access-token:${RECEIPTS_TOKEN:-}@github.com/${{ steps.cfg.outputs.repo }}.git" \
+              --ref "refs/heads/verification-receipts" \
+              --receipts "$RUNNER_TEMP/receipts" \
+              --commit "$HEAD_SHA"; then
+              VERDICT=FAIL
+              CONCLUSION=failure
+              gh api -X POST "/repos/${{ steps.cfg.outputs.repo }}/check-runs" \
+                -f name=release-verdict -f head_sha="$HEAD_SHA" -f status=completed \
+                -f conclusion="$CONCLUSION" \
+                -f "output[title]=release-verdict: $VERDICT" \
+                -f "output[summary]=the mapped checks on $HEAD_SHA"
+            fi
+          fi

@@ -1,0 +1,25 @@
+name: release-gate
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: read
+      id-token: write
+      attestations: write
+    uses: existinge/evespstack/.github/workflows/release-gate-reusable.yml@__SIGNER_SHA__
+    with:
+      base_sha: ${{ github.event.pull_request.base.sha }}
+      head_sha: ${{ github.event.pull_request.head.sha }}
+      pr_number: ${{ github.event.pull_request.number }}
+      pr_author: ${{ github.event.pull_request.user.login }}
+      is_public: ${{ github.event.repository.private == false }}
+    secrets: inherit

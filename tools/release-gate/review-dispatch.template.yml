@@ -1,0 +1,55 @@
+name: release-gate-review-dispatch
+
+on:
+  workflow_run:
+    workflows: ["release-gate-review"]
+    types: [completed]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    outputs:
+      pr_number: ${{ steps.r.outputs.pr_number }}
+      head_sha: ${{ steps.r.outputs.head_sha }}
+      base_sha: ${{ steps.r.outputs.base_sha }}
+      pr_author: ${{ steps.r.outputs.pr_author }}
+      is_public: ${{ steps.r.outputs.is_public }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          PR=$(gh api "/repos/$GITHUB_REPOSITORY/commits/$SHA/pulls" --jq ".[] | select(.head.sha == \"$SHA\") | .number" | head -n1)
+          test -n "$PR"
+          BASE=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.base.sha')
+          AUTHOR=$(gh api "/repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.user.login')
+          {
+            echo "pr_number=$PR"
+            echo "head_sha=$SHA"
+            echo "base_sha=$BASE"
+            echo "pr_author=$AUTHOR"
+            echo "is_public=${{ github.event.repository.private == false }}"
+          } >> "$GITHUB_OUTPUT"
+
+  gate:
+    needs: resolve
+    permissions:
+      contents: write
+      checks: write
+      pull-requests: read
+      id-token: write
+      attestations: write
+    uses: existinge/evespstack/.github/workflows/release-gate-reusable.yml@__SIGNER_SHA__
+    with:
+      base_sha: ${{ needs.resolve.outputs.base_sha }}
+      head_sha: ${{ needs.resolve.outputs.head_sha }}
+      pr_number: ${{ fromJSON(needs.resolve.outputs.pr_number) }}
+      pr_author: ${{ needs.resolve.outputs.pr_author }}
+      is_public: ${{ needs.resolve.outputs.is_public == 'true' }}
+    secrets: inherit
